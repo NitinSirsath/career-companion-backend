@@ -6,7 +6,7 @@ import type { JobWithMetadata } from 'pg-boss';
 import { vi } from 'vitest';
 import { prisma } from '../../db/prisma';
 import { processEmailJob } from '../../jobs/emailProcessingJob';
-import { JobExtractionV6Schema } from '../../services/ai/contracts';
+import { JobExtractionV12Schema } from '../../services/ai/extractionVersions';
 import { createProviderClient } from '../../services/ai/providers';
 import type { EmailProcessingJobData } from '../../services/enqueue';
 import { fakeProviderClient } from './fakeProviderClient';
@@ -22,10 +22,10 @@ export const mailJob = (userId: string, emailId: string) =>
     retryLimit: 3,
   }) as JobWithMetadata<EmailProcessingJobData>;
 
-/** Every field the reader answers, empty, plus the given ones. */
+/** Every field the reader of new mail answers, empty, plus the given ones. */
 export const read = (fields: Record<string, unknown> = {}) =>
-  JobExtractionV6Schema.parse({
-    ...Object.fromEntries(Object.keys(JobExtractionV6Schema.shape).map((key) => [key, null])),
+  JobExtractionV12Schema.parse({
+    ...Object.fromEntries(Object.keys(JobExtractionV12Schema.shape).map((key) => [key, null])),
     ...fields,
   });
 
