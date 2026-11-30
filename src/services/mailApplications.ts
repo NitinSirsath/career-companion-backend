@@ -8,7 +8,7 @@
  * so a job NorthList Apply reports soon is saved by Apply. A mail makes an application only when
  * the AI read its company, the user has no application at that company (open or archived), it is
  * not from a personal mailbox, nothing in its thread is a recruiter's or a career contact's mail,
- * and nobody decided on it: not the user, and not this rule before (\`applicationMadeAt\`), so an
+ * and nobody decided on it: not the user, and not this rule before (`applicationMadeAt`), so an
  * application the user deleted is not made again. The mail is linked as the matcher links one, so
  * the user can still move it, and the company's other waiting mails follow. It sends no alert of
  * its own.
