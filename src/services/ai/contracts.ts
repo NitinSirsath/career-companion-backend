@@ -10,7 +10,7 @@ export { NO_THREAD, ThreadReadSchema, type ThreadInput, type ThreadRead } from '
 export const AI_CONTRACT_VERSIONS = {
   CLASSIFICATION: 'classification/v5',
   RELEVANCE_BATCH: 'relevance-batch/v4',
-  EXTRACTION: 'extraction/v10',
+  EXTRACTION: 'extraction/v12',
 } as const;
 
 /**
@@ -66,8 +66,10 @@ export const EXTRACTION_VERSIONS: readonly string[] = [
   'extraction/v7',
   'extraction/v8',
   'extraction/v9',
-  AI_CONTRACT_VERSIONS.EXTRACTION,
+  'extraction/v10',
   'extraction/v11',
+  AI_CONTRACT_VERSIONS.EXTRACTION,
+  'extraction/v13',
 ];
 /** Extraction versions that also read interview and assessment times. */
 export const SCHEDULE_EXTRACTION_VERSIONS: readonly string[] = [
@@ -76,6 +78,7 @@ export const SCHEDULE_EXTRACTION_VERSIONS: readonly string[] = [
   'extraction/v7',
   'extraction/v9',
   'extraction/v11',
+  'extraction/v13',
 ];
 /** Extraction versions that warn about a job offer asking for money. */
 export const FAKE_OFFER_EXTRACTION_VERSIONS: readonly string[] = [
@@ -85,8 +88,10 @@ export const FAKE_OFFER_EXTRACTION_VERSIONS: readonly string[] = [
   'extraction/v7',
   'extraction/v8',
   'extraction/v9',
-  AI_CONTRACT_VERSIONS.EXTRACTION,
+  'extraction/v10',
   'extraction/v11',
+  AI_CONTRACT_VERSIONS.EXTRACTION,
+  'extraction/v13',
 ];
 /**
  * Extraction versions that read the mail with the conversation's open asks: they say how the user
@@ -97,8 +102,10 @@ export const THREAD_EXTRACTION_VERSIONS: readonly string[] = [
   'extraction/v7',
   'extraction/v8',
   'extraction/v9',
-  AI_CONTRACT_VERSIONS.EXTRACTION,
+  'extraction/v10',
   'extraction/v11',
+  AI_CONTRACT_VERSIONS.EXTRACTION,
+  'extraction/v13',
 ];
 /**
  * Extraction versions told when the mail was too long and only its beginning is read (owner,
@@ -107,16 +114,28 @@ export const THREAD_EXTRACTION_VERSIONS: readonly string[] = [
 export const CUT_FLAG_EXTRACTION_VERSIONS: readonly string[] = [
   'extraction/v8',
   'extraction/v9',
-  AI_CONTRACT_VERSIONS.EXTRACTION,
+  'extraction/v10',
   'extraction/v11',
+  AI_CONTRACT_VERSIONS.EXTRACTION,
+  'extraction/v13',
 ];
 /**
  * Extraction versions that also get the mail's subject and the sender's name (owner, 26 Nov
- * 2026): v8 and v9 with `subject` and `senderName`. The newest two, used for new mail.
+ * 2026): v8 and v9 with `subject` and `senderName`, and the versions built on them.
  */
 export const SUBJECT_EXTRACTION_VERSIONS: readonly string[] = [
-  AI_CONTRACT_VERSIONS.EXTRACTION,
+  'extraction/v10',
   'extraction/v11',
+  AI_CONTRACT_VERSIONS.EXTRACTION,
+  'extraction/v13',
+];
+/**
+ * Extraction versions with the clearer next-step rules and the short `actionDetail` (owner,
+ * 30 Nov 2026): v10 and v11 with them. The newest two, used for new mail.
+ */
+export const NEXT_STEP_EXTRACTION_VERSIONS: readonly string[] = [
+  AI_CONTRACT_VERSIONS.EXTRACTION,
+  'extraction/v13',
 ];
 
 /**
