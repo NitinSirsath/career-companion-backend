@@ -31,6 +31,7 @@ function result(fields: Partial<AIProcessingResult>): AIProcessingResult {
     rejectionInfo: null,
     actionRequired: null,
     requestedAction: null,
+    actionDetail: null,
     actionDeadline: null,
     followUpRequired: null,
     followUpDate: null,
