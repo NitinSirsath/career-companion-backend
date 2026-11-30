@@ -82,7 +82,7 @@ router.get('/tasks', async (req: Request, res: Response, next: NextFunction) => 
 
 /**
  * Opens the owner's saved password for one portal account. POST so it is never cached or prefetched;
- * the answer is marked no-store. 404 when the account is not theirs or has no password; 503 when
+ * like every answer it is never cached (middleware/securityHeaders.ts). 404 when the account is not theirs or has no password; 503 when
  * the server cannot open it (key missing or changed). The password is never logged.
  */
 router.post(
@@ -96,7 +96,7 @@ router.post(
           .json({ error: { code: 'NOT_FOUND', message: 'No saved password.' } });
       const password = await revealPortalPassword(req.auth!.user.id, id.data);
       const body: PortalPasswordResponse = { password };
-      res.set('Cache-Control', 'no-store').status(200).json(body);
+      res.status(200).json(body);
     } catch (err) {
       if (err instanceof PortalPasswordUnreadableError)
         return res.status(503).json({

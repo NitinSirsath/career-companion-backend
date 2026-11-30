@@ -3,11 +3,9 @@
 // ACCEPTED with its reason; remove its line once the fix lands.
 const { spawnSync } = require('node:child_process');
 
-const ACCEPTED = {
-  // deepmerge-ts inside Prisma 6's config loader: only our own config file reaches it. Fixed in
-  // Prisma 7, which is a large upgrade of its own.
-  'https://github.com/advisories/GHSA-ggr8-5vv4-36mx': 'Prisma 7 upgrade',
-};
+// None today: the deepmerge-ts hole in Prisma 6's config loader is closed by the `overrides` pin in
+// package.json (30 Nov 2026). Form: 'advisory url': 'what removes it'.
+const ACCEPTED = {};
 
 const run = spawnSync('npm', ['audit', '--omit=dev', '--json'], { encoding: 'utf8' });
 let report;

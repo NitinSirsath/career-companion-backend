@@ -22,6 +22,14 @@ function bodyError(err: unknown) {
   return typeof type === 'string' && Object.hasOwn(BODY_ERRORS, type) ? BODY_ERRORS[type] : null;
 }
 
+/**
+ * A path no route answers: the API's own 404 in JSON, with its safety headers. Express's built-in
+ * page would answer in HTML and replace the safety policy.
+ */
+export function unknownPath(_req: Request, _res: Response, next: NextFunction) {
+  next(new AppError(404, 'NOT_FOUND', 'Not found'));
+}
+
 export function errorHandler(
   err: unknown,
   req: Request,

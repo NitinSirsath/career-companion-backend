@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import express from 'express';
 import request from 'supertest';
 import { app } from '../index';
 import { frontendUrl } from '../utils/config';
@@ -18,13 +19,29 @@ describe('safety headers', () => {
       expect(res.headers['x-frame-options']).toBe('DENY');
       expect(res.headers['referrer-policy']).toBe('no-referrer');
     }
-    for (const res of answers.slice(0, 3))
+    for (const res of answers) {
       expect(res.headers['content-security-policy']).toBe(
-        "default-src 'none';frame-ancestors 'none'",
+        "default-src 'none';base-uri 'none';form-action 'none';frame-ancestors 'none'",
       );
-    // Express's own 404 page replaces the policy with its stricter "default-src 'none'".
-    expect(answers[3].status).toBe(404);
-    expect(answers[3].headers['content-security-policy']).toBe("default-src 'none'");
+      expect(res.headers['cache-control']).toBe('no-cache, no-store, must-revalidate');
+    }
+  });
+
+  it('answers a path no route knows with the API’s own 404, not an HTML page', async () => {
+    const res = await request(app).get('/api/no-such-path');
+    expect(res.status).toBe(404);
+    expect(res.headers['content-type']).toMatch(/^application\/json/);
+    expect(res.body).toEqual({ error: { code: 'NOT_FOUND', message: 'Not found' } });
+  });
+
+  it('writes <, > and & in JSON answers as escapes, so no answer reads as HTML', async () => {
+    expect(app.get('json escape')).toBe(true);
+    // What the setting does to text from a mail, on a route of the same kind.
+    const routes = express().set('json escape', app.get('json escape'));
+    routes.get('/', (_req, res) => void res.json({ subject: '<img src=x onerror=alert(1)> & co' }));
+    const res = await request(routes).get('/');
+    expect(res.text).toBe('{"subject":"\\u003cimg src=x onerror=alert(1)\\u003e \\u0026 co"}');
+    expect(res.body.subject).toBe('<img src=x onerror=alert(1)> & co');
   });
 
   it('keeps cookie calls from the app working', async () => {

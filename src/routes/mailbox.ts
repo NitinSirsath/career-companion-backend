@@ -22,10 +22,6 @@ import { sendMailReply } from '../services/mailReply';
 
 const router = Router();
 router.use(requireAuth);
-router.use((_req: Request, res: Response, next: NextFunction) => {
-  res.setHeader('Cache-Control', 'no-store');
-  next();
-});
 
 function handle(action: (req: Request) => Promise<unknown>) {
   return async (req: Request, res: Response, next: NextFunction) => {
