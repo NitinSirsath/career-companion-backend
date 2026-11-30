@@ -13,7 +13,7 @@ const router = Router();
 
 router.get('/', (_req: Request, res: Response) => {
   const body: AppModeResponse = { mode: appMode() };
-  res.set('Cache-Control', 'no-store').status(200).json(body);
+  res.status(200).json(body);
 });
 
 export const appModeRouter = router;
