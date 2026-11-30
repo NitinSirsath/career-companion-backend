@@ -9,7 +9,8 @@ import Anthropic, {
 import { z } from 'zod';
 import { getCatalogProvider } from '../contracts/aiCatalog';
 import { bindCapabilities } from '../services/ai/capabilities';
-import { CLASSIFICATION_CONTRACT, JobExtractionV4Schema } from '../services/ai/contracts';
+import { CLASSIFICATION_CONTRACT } from '../services/ai/contracts';
+import { JobExtractionV12Schema } from '../services/ai/extractionVersions';
 import { ProviderFailure } from '../services/ai/errors';
 import { classifyAnthropicError, createAnthropicClient } from '../services/ai/providers/anthropic';
 import { strictJsonSchema } from '../services/ai/providers/jsonSchema';
@@ -69,7 +70,7 @@ const textReply = (text: string, extra: object = {}) => ({
   ...extra,
 });
 const extraction = Object.fromEntries(
-  Object.keys(JobExtractionV4Schema.shape).map((k) => [k, null]),
+  Object.keys(JobExtractionV12Schema.shape).map((k) => [k, null]),
 );
 
 beforeEach(() => vi.clearAllMocks());
