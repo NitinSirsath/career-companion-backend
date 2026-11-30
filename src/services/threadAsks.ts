@@ -84,12 +84,11 @@ export async function openAsksBefore(
 export interface AskSource {
   id: string;
   receivedAt: Date | null;
-  sender: string | null;
   requestClosedReason: RequestClosedReason | null;
   requestUserState: EmailRequestState | null;
   /** Its application actions that are not retired. */
   actions: { status: string }[];
-  result: Parameters<typeof requestOf>[0];
+  result: Parameters<typeof requestOf>[0] & { askKind: AskKind | null };
 }
 
 /**
@@ -118,7 +117,7 @@ export function openAsksAmong(
     .slice(0, OPEN_ASKS_LIMIT)
     .reverse()
     .map((mail) => {
-      const request = requestOf(mail.result, mail.receivedAt, mail.sender);
+      const request = requestOf(mail.result, mail.receivedAt);
       const fallback = request?.kind === 'FOLLOW_UP' ? 'Follow up' : 'Action needed';
       return {
         id: askId(mail.id),
@@ -337,8 +336,7 @@ const senderKey = (sender: string | null) =>
 function repeatKey(step: { type: string; applicationId: string }, mail: StepMail) {
   const subject = subjectKey(mail.subject);
   const sender = senderKey(mail.sender);
-  const request =
-    mail.aiProcessingResult && requestOf(mail.aiProcessingResult, mail.receivedAt, mail.sender);
+  const request = mail.aiProcessingResult && requestOf(mail.aiProcessingResult, mail.receivedAt);
   if (!subject || !sender || !request) return null;
   const deadline = request.deadline.deadline?.toISOString() ?? 'none';
   return [step.applicationId, step.type, sender, subject, deadline].join('\n');
