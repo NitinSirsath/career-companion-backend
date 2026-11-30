@@ -43,7 +43,6 @@ describe('safety headers', () => {
     expect(res.text).toBe('{"subject":"\\u003cimg src=x onerror=alert(1)\\u003e \\u0026 co"}');
     expect(res.body.subject).toBe('<img src=x onerror=alert(1)> & co');
   });
-  });
 
   it('keeps cookie calls from the app working', async () => {
     const res = await request(app).get('/api/app-mode').set('Origin', frontendUrl());
