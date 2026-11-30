@@ -93,12 +93,17 @@ describe('the reader gets the subject and the sender name', () => {
   const model = { id: 'test-model', timeoutMs: 1000 } as BoundModels['detailed'];
   const thread = { senderCanReply: true, openAsks: [] };
 
-  it('reads new mail with v10, or v11 while the agenda switch is on', () => {
-    expect(AI_CONTRACT_VERSIONS.EXTRACTION).toBe('extraction/v10');
-    expect([...SUBJECT_EXTRACTION_VERSIONS]).toEqual(['extraction/v10', 'extraction/v11']);
-    expect(newMailExtractionVersion()).toBe('extraction/v10');
+  it('reads new mail with v12, or v13 while the agenda switch is on, both built on v10 and v11', () => {
+    expect(AI_CONTRACT_VERSIONS.EXTRACTION).toBe('extraction/v12');
+    expect([...SUBJECT_EXTRACTION_VERSIONS]).toEqual([
+      'extraction/v10',
+      'extraction/v11',
+      'extraction/v12',
+      'extraction/v13',
+    ]);
+    expect(newMailExtractionVersion()).toBe('extraction/v12');
     process.env.AGENDA_EXTRACTION_V3_ENABLED = 'true';
-    expect(newMailExtractionVersion()).toBe('extraction/v11');
+    expect(newMailExtractionVersion()).toBe('extraction/v13');
     delete process.env.AGENDA_EXTRACTION_V3_ENABLED;
   });
 
@@ -173,7 +178,7 @@ describe('the reader gets the subject and the sender name', () => {
     await processEmailJob(job(row.id));
 
     const [, extraction] = provider.generateStructured.mock.calls.map(([call]) => call);
-    expect(extraction.contract.version).toBe('extraction/v10');
+    expect(extraction.contract.version).toBe('extraction/v12');
     const sent = JSON.parse(extraction.input);
     expect(sent).toMatchObject({ subject: mail.subject, senderName: 'JobBoard' });
     // Only the name of the sender goes to the reader, never the address.
@@ -181,7 +186,7 @@ describe('the reader gets the subject and the sender name', () => {
     expect(await mailOf(row.id)).toMatchObject({
       matchState: 'MATCHED',
       applicationId: app.id,
-      aiProcessingResult: { companyName: 'Zenith Labs', contractVersion: 'extraction/v10' },
+      aiProcessingResult: { companyName: 'Zenith Labs', contractVersion: 'extraction/v12' },
     });
   });
 });
@@ -195,7 +200,7 @@ describe('the reader is told when a reply would reach nobody', () => {
     replyChoices: ['I have done it'],
   };
   const sentToReader = (provider: ReturnType<typeof fakeProviderClient>) =>
-    JSON.parse(provider.calls('job_extraction_v10')[0][0].input) as { senderCanReply: boolean };
+    JSON.parse(provider.calls('job_extraction_v12')[0][0].input) as { senderCanReply: boolean };
 
   it("for an applicant-tracking system's own address: no reply choices are kept", async () => {
     const { provider, result } = await readNew(
@@ -410,7 +415,7 @@ describe('mass outreach (a mailing typed as a recruiter or a career contact)', (
     const [, reading] = ai.mock.calls.map(([call]) => JSON.parse(call.input));
     expect(reading).toMatchObject({ subject: 'Interview', senderName: 'Priya Nair' });
     expect((await mailOf(blast.id)).aiProcessingResult).toMatchObject({
-      contractVersion: 'extraction/v10',
+      contractVersion: 'extraction/v12',
       bulkMail: true,
       actionRequired: false,
       requestedAction: null,
