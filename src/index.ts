@@ -33,6 +33,9 @@ if (!isTest()) validateRequiredSecrets();
 for (const message of startupWarnings()) logWarn('config_warning', { message });
 
 const app = express();
+// JSON answers write <, > and & as \\u003c, \\u003e and \\u0026: text from a mail can never read as
+// HTML, even outside the app (Google security review, CASA, 30 Nov 2026). JSON.parse reads it back.
+app.set('json escape', true);
 // Explicit deployment setting; never trust arbitrary forwarded headers by default.
 const proxyHops = trustProxyHops();
 if (proxyHops) app.set('trust proxy', proxyHops);
@@ -103,7 +106,7 @@ import { adminRouter } from './routes/admin';
 import { messagesRouter } from './routes/messages';
 import { invitesRouter } from './routes/invites';
 import { setupCodesRouter } from './routes/setupCodes';
-import { errorHandler } from './middleware/error';
+import { errorHandler, unknownPath } from './middleware/error';
 
 app.use('/api/app-mode', appModeRouter);
 app.use('/api/auth', authRouter);
@@ -128,6 +131,7 @@ app.use('/api/setup-codes', setupCodesRouter);
 // Dev mode and test accounts only: answers 404 for everyone else (middleware/appMode.ts).
 app.use('/api/sandbox', sandboxRouter);
 
+app.use(unknownPath);
 app.use(errorHandler);
 
 import { startWorkers } from './jobs/startWorkers';
