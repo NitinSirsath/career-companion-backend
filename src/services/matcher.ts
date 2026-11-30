@@ -19,7 +19,7 @@ import { recordStatusChange, retireStatusChangesOfEmail } from './statusLog';
 import { logEvent, logError } from '../utils/log';
 import { sameCompany } from './companyName';
 import { sameJobTitle } from './jobTitle';
-import { isMassOutreach, noReplySenders } from './mailSender';
+import { isMassOutreach } from './mailSender';
 
 // Messages for a match correction that fails.
 const MATCH_GONE = 'Email or application no longer available';
@@ -745,8 +745,7 @@ async function createActionFromEmail(
   aiResult: AIProcessingResult,
   carried: { actionStatus: Action['status']; snoozedUntil: Date | null },
 ) {
-  const saidNoReply = await noReplySenders(tx, email.userId);
-  const request = requestOf(aiResult, email.receivedAt, email.sender, saidNoReply);
+  const request = requestOf(aiResult, email.receivedAt);
   if (!request) throw new Error('EMAIL_HAS_NO_REQUEST');
   const parsed = request.deadline;
   if (request.deadlineText?.trim() && !parsed.deadline)
