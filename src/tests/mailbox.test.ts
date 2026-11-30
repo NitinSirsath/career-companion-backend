@@ -191,7 +191,7 @@ describe('inbox list', () => {
     });
     const res = await inbox('?pageToken=page-2');
     expect(res.status).toBe(200);
-    expect(res.headers['cache-control']).toBe('no-store');
+    expect(res.headers['cache-control']).toBe('no-cache, no-store, must-revalidate');
     const body = ListMailboxThreadsResponseSchema.parse(res.body);
     expect(body.nextPageToken).toBe('next-token');
     expect(body.items).toEqual([
@@ -247,7 +247,7 @@ describe('reading a thread', () => {
   it('returns every message with its text, labels and attachments, without drafts', async () => {
     const res = await thread('thread-1');
     expect(res.status).toBe(200);
-    expect(res.headers['cache-control']).toBe('no-store');
+    expect(res.headers['cache-control']).toBe('no-cache, no-store, must-revalidate');
     const body = MailThreadSchema.parse(res.body);
     expect(body.subject).toBe('Interview: first round');
     expect(body.messages.map((message) => message.id)).toEqual(['msg-1', 'msg-2']);
@@ -311,7 +311,7 @@ describe('downloading an attachment', () => {
     expect(res.headers['content-type']).toBe('application/octet-stream');
     expect(res.headers['content-disposition']).toBe('attachment; filename="job description.pdf"');
     expect(res.headers['x-content-type-options']).toBe('nosniff');
-    expect(res.headers['cache-control']).toBe('no-store');
+    expect(res.headers['cache-control']).toBe('no-cache, no-store, must-revalidate');
     expect((res.body as Buffer).toString('utf8')).toBe('PDF BYTES');
     expect(mocks.attachmentsGet).toHaveBeenCalledWith(
       { userId: 'me', messageId: 'msg-1', id: 'att-1' },
