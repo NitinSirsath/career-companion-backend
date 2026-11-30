@@ -3,7 +3,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { prisma } from '../db/prisma';
 import { processEmailJob } from '../jobs/emailProcessingJob';
 import { EmailProcessingJobData } from '../services/enqueue';
-import { JobExtractionV4Schema } from '../services/ai/contracts';
+import { JobExtractionV12Schema } from '../services/ai/extractionVersions';
 import { ProviderFailure } from '../services/ai/errors';
 import { fetchMessageBody, fetchMessageMetadata } from '../services/gmailFetcher';
 import { createProviderClient } from '../services/ai/providers';
@@ -17,8 +17,8 @@ vi.mock('../services/enqueue', async (importOriginal) => ({
   enqueueNotificationJob: vi.fn(),
 }));
 
-const extraction = JobExtractionV4Schema.parse({
-  ...Object.fromEntries(Object.keys(JobExtractionV4Schema.shape).map((key) => [key, null])),
+const extraction = JobExtractionV12Schema.parse({
+  ...Object.fromEntries(Object.keys(JobExtractionV12Schema.shape).map((key) => [key, null])),
   companyName: 'Northwind Robotics',
   jobTitle: 'Platform Engineer',
   interviewStage: 'First round',
@@ -145,7 +145,7 @@ describe('Gmail → user-provided AI → application pipeline', () => {
       },
     ]);
     expect(working.calls('email_relevance')).toHaveLength(1);
-    expect(working.calls('job_extraction_v10')).toHaveLength(1);
+    expect(working.calls('job_extraction_v12')).toHaveLength(1);
 
     // Not set up: waits as PENDING; nothing was claimed or sent.
     expect(await prisma.email.findUniqueOrThrow({ where: { id: waitingEmail } })).toMatchObject({
@@ -197,11 +197,11 @@ describe('Gmail → user-provided AI → application pipeline', () => {
       processingState: 'COMPLETED',
     });
     expect(fixed.calls('email_relevance')).toHaveLength(0);
-    expect(fixed.calls('job_extraction_v10')).toHaveLength(1);
+    expect(fixed.calls('job_extraction_v12')).toHaveLength(1);
   });
 });
 
-it('runs extraction/v11 through the shared provider boundary and persists verified candidates once', async () => {
+it('runs extraction/v13 through the shared provider boundary and persists verified candidates once', async () => {
   vi.stubEnv('AGENDA_EXTRACTION_V3_ENABLED', 'true');
   try {
     const provider = {
@@ -232,7 +232,7 @@ it('runs extraction/v11 through the shared provider boundary and persists verifi
     const emailId = await newEmail(ready);
     await processEmailJob(job(ready, emailId));
     const result = await prisma.aIProcessingResult.findUniqueOrThrow({ where: { emailId } });
-    expect(result.contractVersion).toBe('extraction/v11');
+    expect(result.contractVersion).toBe('extraction/v13');
     expect(result.fakeOfferWarning).toBeNull();
     expect(result.scheduleCandidates).toMatchObject({
       version: 'agenda/v1',
@@ -247,7 +247,7 @@ it('runs extraction/v11 through the shared provider boundary and persists verifi
       contract: { version: string };
       input: string;
     };
-    expect(sent.contract.version).toBe('extraction/v11');
+    expect(sent.contract.version).toBe('extraction/v13');
     expect(JSON.parse(sent.input).receivedAt).toBeNull();
     expect(await prisma.agendaItem.count({ where: { emailId } })).toBe(1);
     vi.stubEnv('AGENDA_EXTRACTION_V3_ENABLED', 'false');
@@ -278,15 +278,15 @@ describe('the warning for a job offer that asks for money', () => {
     return { emailId, provider };
   };
 
-  it('a new mail is read with classification/v5 and extraction/v10, and the warning is stored trimmed', async () => {
+  it('a new mail is read with classification/v5 and extraction/v12, and the warning is stored trimmed', async () => {
     const { emailId, provider } = await run('  It asks for a fee of Rs 8,500.  ');
     expect(provider.generateStructured.mock.calls.map(([sent]) => sent.contract.version)).toEqual([
       'classification/v5',
-      'extraction/v10',
+      'extraction/v12',
     ]);
     expect(await prisma.aIProcessingResult.findUniqueOrThrow({ where: { emailId } })).toMatchObject(
       {
-        contractVersion: 'extraction/v10',
+        contractVersion: 'extraction/v12',
         fakeOfferWarning: 'It asks for a fee of Rs 8,500.',
       },
     );
