@@ -33,7 +33,7 @@ if (!isTest()) validateRequiredSecrets();
 for (const message of startupWarnings()) logWarn('config_warning', { message });
 
 const app = express();
-// JSON answers write <, > and & as \\u003c, \\u003e and \\u0026: text from a mail can never read as
+// JSON answers write <, > and & as \u003c, \u003e and \u0026: text from a mail can never read as
 // HTML, even outside the app (Google security review, CASA, 30 Nov 2026). JSON.parse reads it back.
 app.set('json escape', true);
 // Explicit deployment setting; never trust arbitrary forwarded headers by default.
