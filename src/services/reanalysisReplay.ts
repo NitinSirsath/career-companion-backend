@@ -213,7 +213,6 @@ function closedByUser(mail: SnapMail): boolean {
 const asSource = (step: StepState): AskSource => ({
   id: step.mail.id,
   receivedAt: step.mail.receivedAt,
-  sender: step.mail.sender,
   requestClosedReason: step.closure?.reason ?? null,
   requestUserState: step.userClosed ? 'DONE' : null,
   actions: [],

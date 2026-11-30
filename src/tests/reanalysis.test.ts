@@ -113,7 +113,7 @@ describe("the AI reads again with today's rules (traps 1-6)", () => {
     expect(run).toMatchObject({ state: 'SAVED', savedKeys: ['t-read'], stopReason: null });
     expect(ai).toHaveBeenCalledTimes(2);
     expect(await resultOf(mail.id)).toMatchObject({
-      contractVersion: 'extraction/v10',
+      contractVersion: 'extraction/v12',
       category: 'INTERVIEW',
       offerInfo: null,
       interviewDate: '2026-11-18',
@@ -123,7 +123,7 @@ describe("the AI reads again with today's rules (traps 1-6)", () => {
     });
     expect(ledger).toHaveLength(1);
     expect(ledger[0]).toMatchObject({
-      version: 'extraction/v10',
+      version: 'extraction/v12',
       status: 'COMPLETED',
       startedAt: at(10),
     });
@@ -384,7 +384,7 @@ describe('steps, replies and their order (traps 7-13)', () => {
     });
     expect(await prisma.action.findFirstOrThrow({ where: { emailId: mail.id } })).toMatchObject({
       status: 'COMPLETED',
-      description: 'Send references, then tell them you did',
+      description: 'Send references',
     });
     expect((await conversation('t-closed')).request).toMatchObject({ state: 'DONE' });
   });
@@ -462,7 +462,7 @@ describe('to-dos, links and alerts (traps 14-17)', () => {
     const todo = await prisma.action.findFirstOrThrow({ where: { emailId: mail.id } });
     expect(todo).toMatchObject({
       status: 'PENDING',
-      description: 'Book a slot, then tell them you did',
+      description: 'Book a slot',
     });
     expect(
       await prisma.notificationDelivery.count({ where: { actionId: todo.id } }),
@@ -501,7 +501,7 @@ describe('Gmail and changes during a run (traps 23-28)', () => {
     expect(run).toMatchObject({ state: 'SAVED', gone: 1 });
     expect(await mailNow(ask.id)).toMatchObject({ requestClosedReason: 'CONFIRMED_BY_MAIL' });
     expect(await resultOf(gone.id)).toMatchObject({ contractVersion: 'extraction/v6' });
-    expect(await resultOf(ask.id)).toMatchObject({ contractVersion: 'extraction/v10' });
+    expect(await resultOf(ask.id)).toMatchObject({ contractVersion: 'extraction/v12' });
   });
 
   it('stops before any AI read when Gmail is disconnected', async () => {

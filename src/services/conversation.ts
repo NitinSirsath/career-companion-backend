@@ -294,6 +294,7 @@ function toConversation(
     mailCount: row.mailCount,
     sentCount: row.sentCount,
     isNew: row.isNew,
+    reading: row.reading,
     category: row.category as MailCategory | null,
     company: newestOf(results, 'companyName'),
     role: newestOf(results, 'jobTitle'),
@@ -331,9 +332,7 @@ function toRequest(
   saidNoReply: ReadonlySet<string>,
 ): ConversationRequest | null {
   const mail = thread.find((candidate) => candidate.id === row.requestEmailId);
-  const request =
-    mail?.aiProcessingResult &&
-    requestOf(mail.aiProcessingResult, mail.receivedAt, mail.sender, saidNoReply);
+  const request = mail?.aiProcessingResult && requestOf(mail.aiProcessingResult, mail.receivedAt);
   if (!mail || !request || row.requestState === 'NONE') return null;
   return {
     emailId: mail.id,
@@ -341,6 +340,7 @@ function toRequest(
     state: row.requestState === 'MISSED' ? 'OPEN' : row.requestState,
     kind: request.kind,
     text: request.text?.trim() || null,
+    detail: detailOf(mail.aiProcessingResult),
     deadline: request.deadline.deadline?.toISOString() ?? null,
     deadlinePrecision: request.deadline.precision,
     repliedAt: repliedAfter(row, mail)?.toISOString() ?? null,
@@ -352,6 +352,13 @@ function toRequest(
     missed: row.missed,
   };
 }
+
+/**
+ * The asking mail's one detail. A fake offer's safe step stands alone: its mail's own detail never
+ * shows.
+ */
+const detailOf = (result: AIProcessingResult | null) =>
+  result && !result.fakeOfferWarning ? result.actionDetail : null;
 
 /** Open for the user to act on, missed or not. */
 const isOpen = (row: ConversationRow) =>

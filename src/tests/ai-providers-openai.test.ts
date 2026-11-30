@@ -9,11 +9,8 @@ import OpenAI, {
 import { z } from 'zod';
 import { getCatalogProvider } from '../contracts/aiCatalog';
 import { bindCapabilities } from '../services/ai/capabilities';
-import {
-  CLASSIFICATION_CONTRACT,
-  EXTRACTION_CONTRACT,
-  JobExtractionV4Schema,
-} from '../services/ai/contracts';
+import { CLASSIFICATION_CONTRACT, EXTRACTION_CONTRACT } from '../services/ai/contracts';
+import { JobExtractionV12Schema } from '../services/ai/extractionVersions';
 import { ProviderFailure } from '../services/ai/errors';
 import { strictJsonSchema } from '../services/ai/providers/jsonSchema';
 import { retryAfterMs } from '../services/ai/providers/headers';
@@ -291,14 +288,14 @@ describe('OpenAI adapter', () => {
     create.mockResolvedValue(
       completion(
         JSON.stringify(
-          Object.fromEntries(Object.keys(JobExtractionV4Schema.shape).map((k) => [k, null])),
+          Object.fromEntries(Object.keys(JobExtractionV12Schema.shape).map((k) => [k, null])),
         ),
       ),
     );
     await capabilities().analyzer.extractJobData('body');
     expect(create.mock.calls[0][0]).toMatchObject({
       model: 'gpt-5-mini',
-      response_format: { json_schema: { name: 'job_extraction_v10' } },
+      response_format: { json_schema: { name: 'job_extraction_v12' } },
     });
     expect(create.mock.calls[0][1]).toEqual({ timeout: 45_000 });
   });

@@ -9,7 +9,7 @@ import { prisma } from '../db/prisma';
 import { lockUser, LOCK_NAMESPACE } from '../utils/advisoryLock';
 import { logWarn } from '../utils/log';
 import { STILL_OPEN } from './declineQuestion';
-import { requestOf } from './emailRequest';
+import { requestOf, sameStepWords } from './emailRequest';
 import { aiStatusFromEvidence, canTransition, inferState } from './matcher';
 import { suppressNotifications } from './notificationSuppression';
 import { ReanalysisStop } from './reanalysisRuns';
@@ -36,6 +36,7 @@ const SHOWN_FIELDS = [
   'category',
   'actionRequired',
   'requestedAction',
+  'actionDetail',
   'actionDeadline',
   'followUpRequired',
   'followUpDate',
@@ -200,7 +201,7 @@ async function saveStep(save: Save, mail: SnapMail) {
   )
     return;
   const result = save.results.get(mail.id);
-  if (result && requestOf(result, mail.receivedAt, mail.sender)) save.changed++;
+  if (result && requestOf(result, mail.receivedAt)) save.changed++;
   if (wanted) await closeStep(save, mail, wanted);
   else await reopenStep(save, mail);
 }
@@ -248,8 +249,7 @@ function wantedToDo(request: NonNullable<ReturnType<typeof requestOf>>) {
 async function saveToDo(save: Save, mail: SnapMail, app: Application) {
   const result = save.results.get(mail.id);
   // A fake offer's mail never makes a to-do: only its safe step shows on the mail page.
-  const request =
-    result && !result.fakeOfferWarning ? requestOf(result, mail.receivedAt, mail.sender) : null;
+  const request = result && !result.fakeOfferWarning ? requestOf(result, mail.receivedAt) : null;
   const all = await save.tx.action.findMany({
     where: {
       applicationId: app.id,
@@ -478,10 +478,11 @@ async function saveDecline(save: Save, jobMails: SnapMail[]) {
   save.changed++;
 }
 
+/** A to-do saved with the old ", then tell them you did" says the same as the AI's words alone. */
 const sameToDo = (
   action: Action,
   want: { description: string; deadline: Date | null; deadlinePrecision: string | null },
 ) =>
-  action.description === want.description &&
+  sameStepWords(action.description, want.description) &&
   (action.deadline?.getTime() ?? null) === (want.deadline?.getTime() ?? null) &&
   (action.deadlinePrecision ?? null) === (want.deadlinePrecision ?? null);

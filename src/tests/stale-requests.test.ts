@@ -17,7 +17,7 @@ import {
   DashboardResponseSchema,
   ListConversationsResponseSchema,
 } from '../contracts';
-import { JobExtractionV6Schema } from '../services/ai/contracts';
+import { JobExtractionV12Schema } from '../services/ai/extractionVersions';
 import { processEmail } from '../services/ai/pipeline';
 import { createProviderClient } from '../services/ai/providers';
 import { askRules, isAutoReply } from '../services/emailRequest';
@@ -420,9 +420,9 @@ describe('the rules on what a mail asks', () => {
 
 describe('a new mail, as it is read', () => {
   const empty = Object.fromEntries(
-    Object.keys(JobExtractionV6Schema.shape).map((key) => [key, null]),
+    Object.keys(JobExtractionV12Schema.shape).map((key) => [key, null]),
   );
-  type Read = Partial<Record<keyof typeof JobExtractionV6Schema.shape, unknown>>;
+  type Read = Partial<Record<keyof typeof JobExtractionV12Schema.shape, unknown>>;
 
   /** A new mail as sync stores it, read by the AI with the given answer. */
   async function readMail(mail: Mail, category: Stored['category'], answer: Read) {

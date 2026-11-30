@@ -20,6 +20,7 @@ export const EMPTY_READ = {
   rejectionInfo: null,
   actionRequired: false,
   requestedAction: null,
+  actionDetail: null,
   actionDeadline: null,
   followUpRequired: false,
   followUpDate: null,

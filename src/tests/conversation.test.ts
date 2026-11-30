@@ -46,6 +46,7 @@ type Analysis = {
   jobTitle?: string | null;
   actionRequired?: boolean;
   requestedAction?: string;
+  actionDetail?: string;
   actionDeadline?: string;
   followUpRequired?: boolean;
   interviewDate?: string;
@@ -780,5 +781,85 @@ describe('a job offer that asks for money', () => {
       fakeOfferWarning: WARNING,
       request: { text: FAKE_OFFER_NEXT_STEP },
     });
+  });
+});
+
+describe('Next step: its detail and the AI still reading (owner, 30 Nov 2026)', () => {
+  /** A mail of the thread as sync saved it, still waiting for the AI or done with it. */
+  const newMail = (threadId: string, receivedAt: Date, processingState: string) =>
+    prisma.email.create({
+      data: {
+        userId: owner,
+        gmailMessageId: `conversation-${++counter}`,
+        threadId,
+        subject: 'Re: Your application',
+        sender: 'Recruiter <recruiter@example.com>',
+        receivedAt,
+        processingState: processingState as 'PENDING',
+      },
+    });
+  const row = async (key: string) => (await list()).find((item) => item.key === key);
+
+  it("gives the request the asking mail's detail, and none for a fake offer", async () => {
+    await jobMail('thread-detail', at(1), {
+      actionRequired: true,
+      requestedAction: 'Send Lena at Acme 3 documents.',
+      actionDetail: 'Your CV, a cover letter and one work sample.',
+    });
+    await jobMail('thread-old-read', at(2), {
+      actionRequired: true,
+      requestedAction: 'Send dates',
+    });
+    await jobMail('thread-fake-detail', at(3), {
+      category: 'OFFER',
+      actionRequired: true,
+      requestedAction: 'Pay the fee',
+      actionDetail: 'The fee is Rs 8,500.',
+      fakeOfferWarning: 'It asks for a fee of Rs 8,500.',
+    });
+
+    expect((await row('thread-detail'))?.request).toMatchObject({
+      text: 'Send Lena at Acme 3 documents.',
+      detail: 'Your CV, a cover letter and one work sample.',
+    });
+    expect((await row('thread-old-read'))?.request).toMatchObject({ detail: null });
+    expect((await row('thread-fake-detail'))?.request).toMatchObject({
+      text: FAKE_OFFER_NEXT_STEP,
+      detail: null,
+    });
+    const body = ConversationDetailSchema.parse((await detail('thread-detail')).body);
+    expect(body.conversation.request?.detail).toBe('Your CV, a cover letter and one work sample.');
+  });
+
+  it('says the AI is still reading while a mail of the thread waits for its read', async () => {
+    await jobMail('thread-read', at(1), { actionRequired: true, requestedAction: 'Send dates' });
+    await jobMail('thread-done', at(1), { actionRequired: true, requestedAction: 'Send dates' });
+    await newMail('thread-done', at(2), 'COMPLETED');
+    expect(await row('thread-read')).toMatchObject({ reading: false });
+    expect(await row('thread-done')).toMatchObject({ reading: false });
+
+    const waiting = await newMail('thread-read', at(2), 'PENDING');
+    expect(await row('thread-read')).toMatchObject({ reading: true, mailCount: 1 });
+    expect(await row('thread-done')).toMatchObject({ reading: false });
+
+    await prisma.email.update({
+      where: { id: waiting.id },
+      data: { processingState: 'PROCESSING' },
+    });
+    expect(await row('thread-read')).toMatchObject({ reading: true });
+    const body = ConversationDetailSchema.parse((await detail('thread-read')).body);
+    expect(body.conversation.reading).toBe(true);
+
+    // Read and found to be other mail, or stopped: nothing is reading any more.
+    await prisma.email.update({
+      where: { id: waiting.id },
+      data: { processingState: 'COMPLETED', relevanceState: 'IRRELEVANT' },
+    });
+    expect(await row('thread-read')).toMatchObject({ reading: false });
+    await prisma.email.update({
+      where: { id: waiting.id },
+      data: { processingState: 'FAILED', relevanceState: 'UNPROCESSED' },
+    });
+    expect(await row('thread-read')).toMatchObject({ reading: false });
   });
 });

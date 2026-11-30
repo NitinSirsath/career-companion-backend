@@ -357,6 +357,7 @@ describe('Gemini adapter', () => {
         rejectionInfo: null,
         actionRequired: null,
         requestedAction: null,
+        actionDetail: null,
         actionDeadline: null,
         followUpRequired: null,
         followUpDate: null,

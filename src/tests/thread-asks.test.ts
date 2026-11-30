@@ -11,7 +11,7 @@ vi.mock('../services/enqueue', async (importOriginal) => ({
 import { app } from '../index';
 import { prisma } from '../db/prisma';
 import { ConversationDetailSchema } from '../contracts';
-import { JobExtractionV6Schema } from '../services/ai/contracts';
+import { JobExtractionV12Schema } from '../services/ai/extractionVersions';
 import { processEmail } from '../services/ai/pipeline';
 import { createProviderClient } from '../services/ai/providers';
 import { canReplyTo, requestOf } from '../services/emailRequest';
@@ -27,9 +27,9 @@ const as = () => ({ 'X-Development-User': OWNER });
 const at = (day: number, hour = 9) => new Date(Date.UTC(2026, 9, day, hour));
 
 const empty = Object.fromEntries(
-  Object.keys(JobExtractionV6Schema.shape).map((key) => [key, null]),
+  Object.keys(JobExtractionV12Schema.shape).map((key) => [key, null]),
 );
-type Read = Partial<Record<keyof typeof JobExtractionV6Schema.shape, unknown>>;
+type Read = Partial<Record<keyof typeof JobExtractionV12Schema.shape, unknown>>;
 const read = (fields: Read) => ({
   ...empty,
   companyName: 'Northwind',
@@ -61,7 +61,7 @@ async function readMail(emailId: string, answer: Read) {
   const provider = fakeProviderClient({ classification: relevant, extraction: read(answer) });
   vi.mocked(createProviderClient).mockReturnValue(provider);
   await processEmail(owner, emailId);
-  const [call] = provider.calls('job_extraction_v10');
+  const [call] = provider.calls('job_extraction_v12');
   return call ? JSON.parse(call[0].input) : null;
 }
 
@@ -193,17 +193,35 @@ describe('the request in words', () => {
       ...fields,
     }) as never;
 
-  it('tells the user to say so for an outside-mail ask from a sender who can get a reply', () => {
-    const sender = 'Talent <talent@infosys.example>';
-    expect(requestOf(result({ askKind: 'OUTSIDE_MAIL' }), null, sender)?.text).toBe(
-      'Fill in the survey, then tell them you did',
-    );
-    expect(requestOf(result({ askKind: 'REPLY_BY_MAIL' }), null, sender)?.text).toBe(
+  it("is the AI's words alone, for an ask done in mail or outside it (owner, 30 Nov 2026)", () => {
+    for (const askKind of ['OUTSIDE_MAIL', 'REPLY_BY_MAIL', null])
+      expect(requestOf(result({ askKind }), null)?.text, String(askKind)).toBe(
+        'Fill in the survey.',
+      );
+    expect(requestOf(result({ requestedAction: '  Fill in the survey.  ' }), null)?.text).toBe(
       'Fill in the survey.',
     );
-    expect(
-      requestOf(result({ askKind: 'OUTSIDE_MAIL' }), null, 'no-reply@hackerrank.example')?.text,
-    ).toBe('Fill in the survey.');
+    expect(requestOf(result({ requestedAction: '   ' }), null)?.text).toBeNull();
+  });
+
+  it("gives a follow-up the AI's words too, or none when it has none", () => {
+    const followUp = (requestedAction: string | null) =>
+      requestOf(
+        result({
+          actionRequired: false,
+          followUpRequired: true,
+          followUpDate: '2026-12-04',
+          requestedAction,
+        }),
+        new Date('2026-11-30T09:00:00Z'),
+      );
+    expect(followUp(' Ask Lena at Zenith about the panel result. ')).toMatchObject({
+      kind: 'FOLLOW_UP',
+      text: 'Ask Lena at Zenith about the panel result.',
+      deadlineText: '2026-12-04',
+    });
+    expect(followUp(null)).toMatchObject({ kind: 'FOLLOW_UP', text: null });
+    expect(followUp('')).toMatchObject({ kind: 'FOLLOW_UP', text: null });
   });
 
   it('knows a no-reply sender by its address', () => {

@@ -10,7 +10,6 @@ type RequestFields = Pick<
   | 'actionDeadline'
   | 'followUpDate'
   | 'fakeOfferWarning'
-  | 'askKind'
 >;
 
 /**
@@ -21,16 +20,18 @@ export const FAKE_OFFER_NEXT_STEP = "Don't pay. Check this job on the company's 
 
 export { canReplyTo };
 
-/** The words an ask done outside mail ends with, while its sender can get a reply. */
-export const TELL_THEM = ', then tell them you did';
-
 /**
- * An ask done outside mail, from a sender who can get a reply, also says to tell them (owner,
- * 24 Oct 2026): that reply is what closes it.
+ * The words an ask done outside mail ended with until 30 Nov 2026, while its sender could get a
+ * reply. Nothing adds them now: the step is the AI's words alone (owner, 30 Nov 2026). Steps saved
+ * before may still end with them.
  */
-function withTellThem(text: string | null, result: RequestFields, canReply: boolean) {
-  if (!text?.trim() || result.askKind !== 'OUTSIDE_MAIL' || !canReply) return text;
-  return `${text.trim().replace(/[.!\s]+$/, '')}${TELL_THEM}`;
+export const OLD_TELL_THEM = ', then tell them you did';
+
+/** True when a step's saved words are these words, or these words with the old ending added. */
+export function sameStepWords(saved: string | null, words: string) {
+  if (saved === words) return true;
+  const before = saved?.endsWith(OLD_TELL_THEM) ? saved.slice(0, -OLD_TELL_THEM.length) : null;
+  return before === words.trim().replace(/[.!\s]+$/, '');
 }
 
 /** `Automatic reply: …`, `Auto-reply`, `Out of office`: a mailbox answered, not a person. */
@@ -48,6 +49,7 @@ type AskChange = Partial<
     AIProcessingResult,
     | 'actionRequired'
     | 'requestedAction'
+    | 'actionDetail'
     | 'actionDeadline'
     | 'followUpRequired'
     | 'followUpDate'
@@ -74,6 +76,7 @@ export function askRules(
     return {
       actionRequired: false,
       requestedAction: null,
+      actionDetail: null,
       actionDeadline: null,
       followUpRequired: false,
       followUpDate: null,
@@ -90,15 +93,8 @@ export function askRules(
 /**
  * What a job email asks the user to do, read from its AI result. null when it asks for nothing.
  * The one home for this rule: application actions and the conversation list both use it.
- * `sender` is the mail's From address; `saidNoReply` holds the addresses whose mails said nobody
- * reads a reply (`noReplySenders`), where the text is shown or kept.
  */
-export function requestOf(
-  result: RequestFields,
-  receivedAt: Date | null,
-  sender: string | null,
-  saidNoReply?: ReadonlySet<string>,
-) {
+export function requestOf(result: RequestFields, receivedAt: Date | null) {
   if (result.fakeOfferWarning)
     return {
       kind: 'ACTION' as const,
@@ -110,10 +106,11 @@ export function requestOf(
   const deadlineText = result.actionRequired ? result.actionDeadline : result.followUpDate;
   return {
     kind: result.actionRequired ? ('ACTION' as const) : ('FOLLOW_UP' as const),
-    /** The sender's request in the AI's words; null for a plain follow-up. */
-    text: result.actionRequired
-      ? withTellThem(result.requestedAction, result, canReplyTo(sender, saidNoReply))
-      : null,
+    /**
+     * The next step in the AI's words, a follow-up's too (owner, 30 Nov 2026); null when the AI
+     * gave none.
+     */
+    text: result.requestedAction?.trim() || null,
     deadlineText,
     deadline: parseActionDeadline(deadlineText, receivedAt),
   };

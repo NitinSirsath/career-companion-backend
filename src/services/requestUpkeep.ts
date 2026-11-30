@@ -6,8 +6,7 @@
  */
 import { prisma } from '../db/prisma';
 import { logEvent } from '../utils/log';
-import { askRules, requestOf, TELL_THEM } from './emailRequest';
-import { noReplySenders } from './mailSender';
+import { askRules, OLD_TELL_THEM, requestOf } from './emailRequest';
 import { RETIRED } from './reanalysisSave';
 import { closeAsksOfEndedApplications, closeRepeatedAsks } from './threadAsks';
 
@@ -80,14 +79,13 @@ async function readStepDeadlinesAgain() {
     },
     select: {
       id: true,
-      email: { select: { receivedAt: true, sender: true, aiProcessingResult: true } },
+      email: { select: { receivedAt: true, aiProcessingResult: true } },
     },
   });
   let repaired = 0;
   for (const { id, email } of steps) {
     const request =
-      email?.aiProcessingResult &&
-      requestOf(email.aiProcessingResult, email.receivedAt, email.sender);
+      email?.aiProcessingResult && requestOf(email.aiProcessingResult, email.receivedAt);
     if (!request?.deadline.deadline) continue;
     const { count } = await prisma.action.updateMany({
       where: { id, status: 'PENDING', retiredAt: null, deadline: null },
@@ -103,36 +101,32 @@ async function readStepDeadlinesAgain() {
 }
 
 /**
- * Open steps from mails keep the words they were made with. One that says "then tell them you
- * did" about a sender no reply can reach (`canReplyTo`: a system address, or an address whose mail
- * has since said that nobody reads replies) gets today's words. Returns how many did.
+ * Open steps from mails keep the words they were made with. One saved with the old ", then tell
+ * them you did" gets today's words (owner, 30 Nov 2026): the AI's words alone, or its own words
+ * without that ending when the mail's read no longer gives them. Returns how many did.
  */
 async function writeStepTextsAgain() {
   const steps = await prisma.action.findMany({
     where: {
       status: 'PENDING',
       retiredAt: null,
-      description: { endsWith: TELL_THEM },
+      description: { endsWith: OLD_TELL_THEM },
       OR: [{ origin: null }, { origin: { not: 'USER' } }],
-      email: { aiProcessingResult: { isNot: null } },
+      emailId: { not: null },
     },
     select: {
       id: true,
       description: true,
-      application: { select: { userId: true } },
-      email: { select: { receivedAt: true, sender: true, aiProcessingResult: true } },
+      email: { select: { receivedAt: true, aiProcessingResult: true } },
     },
   });
-  const saidNoReply = new Map<string, Set<string>>();
   let changed = 0;
-  for (const { id, description, application, email } of steps) {
-    const { userId } = application;
-    const known = saidNoReply.get(userId) ?? (await noReplySenders(prisma, userId));
-    saidNoReply.set(userId, known);
-    const text =
-      email?.aiProcessingResult &&
-      requestOf(email.aiProcessingResult, email.receivedAt, email.sender, known)?.text;
-    if (!text || text.endsWith(TELL_THEM)) continue;
+  for (const { id, description, email } of steps) {
+    const request =
+      email?.aiProcessingResult && requestOf(email.aiProcessingResult, email.receivedAt);
+    const before = description?.slice(0, -OLD_TELL_THEM.length);
+    const text = (request?.kind === 'ACTION' && request.text) || before;
+    if (!text) continue;
     const { count } = await prisma.action.updateMany({
       where: { id, status: 'PENDING', retiredAt: null, description },
       data: { description: text, actionRevision: { increment: 1 } },

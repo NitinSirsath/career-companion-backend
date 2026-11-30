@@ -98,7 +98,6 @@ export async function missedRequests(db: Db, userId: string): Promise<Map<string
       id: true,
       threadId: true,
       receivedAt: true,
-      sender: true,
       requestUserState: true,
       requestUserStateAt: true,
       aiProcessingResult: true,
@@ -110,8 +109,7 @@ export async function missedRequests(db: Db, userId: string): Promise<Map<string
   const now = Date.now();
   const missed = new Map<string, Missed>();
   for (const ask of asks) {
-    const request =
-      ask.aiProcessingResult && requestOf(ask.aiProcessingResult, ask.receivedAt, ask.sender);
+    const request = ask.aiProcessingResult && requestOf(ask.aiProcessingResult, ask.receivedAt);
     if (!request) continue;
     const found = missedSince({
       receivedAt: ask.receivedAt,
