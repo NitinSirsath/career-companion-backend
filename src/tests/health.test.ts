@@ -33,7 +33,7 @@ describe('liveness and worker readiness', () => {
     expect(await startWorkers(defaultWorkers())).toBe(true);
     const ready = await request(app).get('/ready');
     expect(ready.status).toBe(200);
-    expect(ready.headers['cache-control']).toBe('no-store');
+    expect(ready.headers['cache-control']).toBe('no-cache, no-store, must-revalidate');
     expect(ready.body.workers).toEqual(
       Object.fromEntries([...QUEUE_NAMES, GMAIL_SCHEDULE_QUEUE].map((n) => [n, 'registered'])),
     );
