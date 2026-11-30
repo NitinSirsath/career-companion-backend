@@ -1,7 +1,8 @@
 /**
  * Senders a reply cannot reach (owner, 26 Nov 2026): a no-reply or system address, and an address
- * whose own mail says that nobody reads replies. The app offers them no reply box, no reply
- * choices and no "then tell them you did". Every company, person and tenant here is made up.
+ * whose own mail says that nobody reads replies. The app offers them no reply box and no reply
+ * choices. Since 30 Nov 2026 no step says "then tell them you did", to any sender. Every company,
+ * person and tenant here is made up.
  */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
@@ -210,21 +211,16 @@ describe('who can get a reply', () => {
     expect(canReplyTo('Someone else <talent@lumen-works.example>', known)).toBe(true);
   });
 
-  it('says "then tell them you did" only to a sender who can get the reply', () => {
+  it('never says "then tell them you did": the step is the AI\'s words alone', () => {
     const ask = { ...PORTAL_ASK, followUpRequired: null, actionDeadline: null, followUpDate: null };
-    const text = (sender: string, known?: Set<string>) =>
-      requestOf({ ...ask, fakeOfferWarning: null }, null, sender, known)?.text;
-    expect(text(PERSON)).toBe('Create your candidate account, then tell them you did');
-    expect(text(WORKDAY)).toBe('Create your candidate account.');
-    expect(text(MAILBOX)).toBe('Create your candidate account, then tell them you did');
-    expect(text(MAILBOX, new Set(['hiring@lumen-works.example']))).toBe(
+    expect(requestOf({ ...ask, fakeOfferWarning: null }, null)?.text).toBe(
       'Create your candidate account.',
     );
   });
 });
 
 describe('the conversation says when a reply would reach nobody', () => {
-  it("for an applicant-tracking system's address: no tell-them, no reply choices", async () => {
+  it("for an applicant-tracking system's address: no reply box, no reply choices", async () => {
     await jobMail(
       { thread: 't-ats', subject: 'Next step', sender: WORKDAY, at: at(20) },
       PORTAL_ASK,
@@ -246,7 +242,7 @@ describe('the conversation says when a reply would reach nobody', () => {
     const before = await detail('t-ask');
     expect(before.conversation.request).toMatchObject({
       canReply: true,
-      text: 'Create your candidate account, then tell them you did',
+      text: 'Create your candidate account.',
     });
     expect(before.replyChoices).toEqual(PORTAL_ASK.replyChoices);
 
@@ -269,7 +265,7 @@ describe('the conversation says when a reply would reach nobody', () => {
     expect((await detail('t-person')).conversation.request).toMatchObject({ canReply: true });
   });
 
-  it('writes the to-do of an application again once its sender is known to be a mailbox', async () => {
+  it("writes a to-do saved with the old ending again in the AI's words", async () => {
     const app = await prisma.application.create({
       data: { userId: owner, companyName: 'Lumen Works' },
     });
@@ -279,21 +275,18 @@ describe('the conversation says when a reply would reach nobody', () => {
     );
     await matchEmailToApplication(ask.id);
     const step = () => prisma.action.findFirstOrThrow({ where: { applicationId: app.id } });
-    expect((await step()).description).toBe(
-      'Create your candidate account, then tell them you did',
-    );
-    await tidyAllRequests();
-    expect((await step()).description).toBe(
-      'Create your candidate account, then tell them you did',
-    );
-
-    await notReadReply('t-step');
+    expect((await step()).description).toBe('Create your candidate account.');
+    // As it was saved before 30 Nov 2026, while the sender could get a reply.
+    await prisma.action.updateMany({
+      where: { applicationId: app.id },
+      data: { description: 'Create your candidate account, then tell them you did' },
+    });
     await tidyAllRequests();
     expect(await step()).toMatchObject({
       description: 'Create your candidate account.',
       status: 'PENDING',
     });
-    // A step made after that mail never says it.
+    // A step made later never says it.
     const later = await jobMail(
       { thread: 't-later', subject: 'Documents', sender: MAILBOX, at: at(23) },
       { ...PORTAL_ASK, requestedAction: 'Upload your documents.', companyName: 'Lumen Works' },
