@@ -242,6 +242,9 @@ model Email {
   requestClosedAt          DateTime?
   requestClosedByMessageId String?
   applicationId            String?                  @db.Uuid // nullable FK to Application
+  /// When the app made an application from this mail by itself (`mailApplications.ts`). Never twice
+  /// for one mail, so an application the user deleted is not made again.
+  applicationMadeAt        DateTime?
   createdAt                DateTime                 @default(now())
   updatedAt                DateTime                 @updatedAt
 
