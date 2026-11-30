@@ -77,14 +77,15 @@
     "supertest": "^7.2.2",
     "ts-node-dev": "^2.0.0",
     "typescript": "~5.7.3",
-    "typescript-eslint": "^8.69.0",
+    "typescript-eslint": "^8.73.0",
     "vitest": "^5.0.0"
   },
   "prisma": {
     "seed": "ts-node-dev prisma/seed.ts"
   },
   "overrides": {
-    "effect": "3.22.4"
+    "effect": "3.22.4",
+    "deepmerge-ts": "8.0.2"
   },
   "engines": {
     "node": "^22.22.2 || ^24.15.0 || >=26"
