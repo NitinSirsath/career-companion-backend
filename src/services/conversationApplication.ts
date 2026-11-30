@@ -11,6 +11,7 @@ import { logEvent } from '../utils/log';
 import { getApplication } from './application';
 import { getConversation } from './conversation';
 import { conversationWhere } from './conversationQuery';
+import { appliedAtOf } from './mailApplications';
 import { applyMatch, candidateApplications } from './matcher';
 import { matchWaitingMails } from './waitingMails';
 
@@ -118,8 +119,10 @@ async function applicationFromEmails(
       userId,
       companyName,
       jobTitle,
-      // A confirmation arrives when the user applies; other email says nothing about that day.
-      appliedAt: first.aiProcessingResult?.category === 'FOLLOW_UP' ? first.receivedAt : null,
+      appliedAt: appliedAtOf({
+        receivedAt: first.receivedAt,
+        category: first.aiProcessingResult?.category ?? null,
+      }),
     },
   });
   return { application, created: true };
