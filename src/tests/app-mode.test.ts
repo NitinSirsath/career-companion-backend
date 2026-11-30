@@ -117,7 +117,7 @@ describe('app mode at run time', () => {
   it('tells the mode to anyone, and nothing else', async () => {
     const prod = await request(app).get('/api/app-mode');
     expect(prod.status).toBe(200);
-    expect(prod.headers['cache-control']).toBe('no-store');
+    expect(prod.headers['cache-control']).toBe('no-cache, no-store, must-revalidate');
     expect(prod.body).toEqual({ mode: 'prod' });
     vi.stubEnv('APP_MODE', 'dev');
     const dev = await request(app).get('/api/app-mode');
