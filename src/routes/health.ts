@@ -24,8 +24,5 @@ healthRouter.get('/ready', (_req, res) => {
     ),
   );
   const ready = Object.values(workers).every((state) => state === 'registered');
-  res
-    .set('Cache-Control', 'no-store')
-    .status(ready ? 200 : 503)
-    .json({ status: ready ? 'ready' : 'not_ready', workers });
+  res.status(ready ? 200 : 503).json({ status: ready ? 'ready' : 'not_ready', workers });
 });
