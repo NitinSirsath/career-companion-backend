@@ -64,10 +64,16 @@ export const ConversationRequestSchema = z.object({
   state: RequestStateSchema,
   kind: z.enum(['ACTION', 'FOLLOW_UP']),
   /**
-   * The request in the AI's words; null for a plain follow-up or when the AI gave none. For a mail
-   * with a fake offer warning, the safe next step, with no deadline.
+   * The next step in the AI's words, a follow-up's too (owner, 30 Nov 2026); null when the AI gave
+   * none. For a mail with a fake offer warning, the safe next step, with no deadline.
    */
   text: z.string().nullable(),
+  /**
+   * The one thing to know besides `text`, from the asking mail's AI read (owner, 30 Nov 2026):
+   * where the link is, a condition, or the list of things to send. Null when there is nothing to
+   * add, for a mail read before extraction/v12, and for a mail with a fake offer warning.
+   */
+  detail: z.string().nullable(),
   deadline: IsoDateTime.nullable(),
   deadlinePrecision: z.enum(['DATE', 'DATETIME']).nullable(),
   /** The user's newest message after the request; null when there is none. */
@@ -129,6 +135,12 @@ export const ConversationSchema = z.object({
   sentCount: z.number().int().nonnegative(),
   /** True until the user opens the conversation. */
   isNew: z.boolean(),
+  /**
+   * True while a mail of the conversation still waits for its AI read (owner, 30 Nov 2026): its
+   * processing state is PENDING or PROCESSING and it was not found to be other mail. Its request
+   * and details may then still change.
+   */
+  reading: z.boolean(),
   category: MailCategorySchema.nullable(),
   /** Company and role as the AI read them from the newest email that names them. */
   company: z.string().nullable(),
