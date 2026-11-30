@@ -270,7 +270,7 @@ describe('showing the account', () => {
     const id = (await prisma.portalAccount.findFirstOrThrow({ where: { userId: owner } })).id;
     const res = await reveal(id);
     expect(res.status).toBe(200);
-    expect(res.headers['cache-control']).toBe('no-store');
+    expect(res.headers['cache-control']).toBe('no-cache, no-store, must-revalidate');
     expect(PortalPasswordResponseSchema.parse(res.body)).toEqual({ password: PASSWORD });
     expect((await reveal(id, otherCookie)).status).toBe(404);
     expect((await reveal('not-a-uuid')).status).toBe(404);
