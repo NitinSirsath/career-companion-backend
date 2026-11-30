@@ -15,6 +15,7 @@ import {
   CLASSIFICATION_VERSIONS,
   EXTRACTION_VERSIONS,
   FAKE_OFFER_EXTRACTION_VERSIONS,
+  NEXT_STEP_EXTRACTION_VERSIONS,
   RELEVANCE_BATCH_VERSIONS,
   SCHEDULE_EXTRACTION_VERSIONS,
   THREAD_EXTRACTION_VERSIONS,
@@ -30,7 +31,12 @@ import {
   JobExtractionResult,
   RelevanceClassifierInput,
 } from './contracts';
-import { EXTRACTION_V11_CONTRACT, extractionContractFor } from './extractionVersions';
+import {
+  EXTRACTION_V13_CONTRACT,
+  NextStepReadSchema,
+  extractionContractFor,
+} from './extractionVersions';
+import { cleanStepDetail, withoutInvisible } from './stepText';
 import type { ThreadInput } from './threadRead';
 import { TerminalAIError } from './errors';
 import { runOperation } from './operations';
@@ -361,7 +367,26 @@ function readFields(version: string, data: unknown, senderCanReply: boolean) {
       ? { fakeOfferWarning: JobExtractionV4Schema.parse(data).fakeOfferWarning?.trim() || null }
       : {}),
     ...(THREAD_EXTRACTION_VERSIONS.includes(version) ? threadResult(data, senderCanReply) : {}),
+    ...(NEXT_STEP_EXTRACTION_VERSIONS.includes(version)
+      ? nextStepResult(data)
+      : { actionDetail: null }),
   };
+}
+
+/**
+ * The next step in the AI's words, without characters nobody can see, and its one detail as
+ * `cleanStepDetail` keeps it. A mail that asks for money keeps no detail: the app's safe step
+ * replaces its request.
+ */
+function nextStepResult(data: unknown) {
+  const read = NextStepReadSchema.parse(data);
+  const fake = !!JobExtractionV4Schema.parse(data).fakeOfferWarning?.trim();
+  const requestedAction = withoutInvisible(read.requestedAction ?? '') || null;
+  return {
+    requestedAction,
+    actionDetail: fake ? null : cleanStepDetail(read.actionDetail, requestedAction),
+  };
+}
 }
 
 /** Longest reply choice kept; the AI is asked for six words. */
@@ -421,7 +446,7 @@ export async function selectExtractionContract(
       throw new TerminalAIError(
         'The AI details of this email have conflicting versions; NorthList must check it',
       );
-    // New mails only: an email that started on an older version (v2 to v9) finishes on it.
+    // New mails only: an email that started on an older version (v2 to v11) finishes on it.
     const version = rows[0]?.version ?? newMailExtractionVersion();
     if (!rows.length)
       await tx.aIOperation.create({ data: { emailId, operation: 'extraction', version } });
@@ -430,8 +455,8 @@ export async function selectExtractionContract(
 }
 
 /**
- * The detailed-read version new mail is read with: v11 (with interview and assessment times) while
- * the agenda switch is on, else v10. One home for new mail and Reanalyze.
+ * The detailed-read version new mail is read with: v13 (with interview and assessment times) while
+ * the agenda switch is on, else v12. One home for new mail and Reanalyze.
  */
 export const newMailExtractionVersion = () =>
-  agendaExtractionV3Enabled() ? EXTRACTION_V11_CONTRACT.version : AI_CONTRACT_VERSIONS.EXTRACTION;
+  agendaExtractionV3Enabled() ? EXTRACTION_V13_CONTRACT.version : AI_CONTRACT_VERSIONS.EXTRACTION;
