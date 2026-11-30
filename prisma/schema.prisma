@@ -481,6 +481,9 @@ model AIProcessingResult {
   rejectionInfo      String?
   actionRequired     Boolean?
   requestedAction    String?
+  /// One short sentence that adds what the next step leaves out (extraction v12 and v13); null
+  /// before them, with nothing to add, or for a mail with a fake offer warning.
+  actionDetail       String?
   actionDeadline     String?
   followUpRequired   Boolean?
   followUpDate       String?
