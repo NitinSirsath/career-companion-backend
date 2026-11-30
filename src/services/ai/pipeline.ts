@@ -387,7 +387,6 @@ function nextStepResult(data: unknown) {
     actionDetail: fake ? null : cleanStepDetail(read.actionDetail, requestedAction),
   };
 }
-}
 
 /** Longest reply choice kept; the AI is asked for six words. */
 const CHOICE_LIMIT = 60;
