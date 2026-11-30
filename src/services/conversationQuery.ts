@@ -34,6 +34,11 @@ export interface ConversationRow {
    */
   lastMailAt: Date | null;
   isNew: boolean;
+  /**
+   * A mail of the thread still waits for its AI read: PENDING or PROCESSING, and not found to be
+   * other mail. Such a mail is not yet one of the job mails above (owner, 30 Nov 2026).
+   */
+  reading: boolean;
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -150,6 +155,7 @@ function conversationsCte(
       SELECT l.key, l."latestEmailId", l."lastReceivedAt", t.category, q."requestEmailId",
              k."applicationId", t."mailCount", t."isNew", t.hit, s."lastSentAt",
              s."lastReadState", COALESCE(s."sentCount", 0) AS "sentCount", w."lastMailAt",
+             COALESCE(w.reading, FALSE) AS reading,
              CASE
                WHEN q."requestEmailId" IS NULL THEN 'NONE'
                WHEN a.status IN ('COMPLETED', 'DISMISSED') THEN 'DONE'
@@ -171,7 +177,10 @@ function conversationsCte(
       LEFT JOIN linked k ON k.key = l.key
       LEFT JOIN sent s ON s.key = l.key
       LEFT JOIN LATERAL (
-        SELECT MAX(x."receivedAt") AS "lastMailAt" FROM emails x
+        SELECT MAX(x."receivedAt") AS "lastMailAt",
+               BOOL_OR(x."relevanceState" <> 'IRRELEVANT'
+                 AND x."processingState" IN ('PENDING', 'PROCESSING')) AS reading
+        FROM emails x
         WHERE x."userId" = ${userId}::uuid AND x."threadId" = l.key
       ) w ON TRUE
       LEFT JOIN LATERAL (
@@ -264,7 +273,7 @@ export async function conversationRows(
     ${conversationsCte(userId, hit, onlyKey, [...missed.keys()])}
     SELECT c.key, c."latestEmailId", c."lastReceivedAt", c.category, c."requestEmailId",
            c."requestState", c."applicationId", c."mailCount", c."sentCount", c."lastSentAt",
-           c."lastReadState", c."lastMailAt", c."isNew"
+           c."lastReadState", c."lastMailAt", c."isNew", c.reading
     FROM conversations c
     LEFT JOIN applications app ON app.id = c."applicationId"
     ${where}
