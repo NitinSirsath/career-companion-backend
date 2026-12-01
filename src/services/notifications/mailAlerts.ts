@@ -107,4 +107,3 @@ function followUpDueAt(deadline: ParsedDeadline, soonest: Date): Date | null {
   const at = new Date(instant ?? `${day}T${FOLLOW_UP_TIME}:00.000Z`);
   return at > soonest ? at : soonest;
 }
-
