@@ -1,25 +1,21 @@
 /**
- * Delivers one action's notification, on Discord (the owner only) and as a push alert on the
- * devices of the action's user: who may receive it, when it is skipped or suppressed, the claim
- * that prevents a double send, and the recorded outcome. Each channel has its own delivery row.
+ * Delivers one action's notification on Discord (the owner only): who may receive it, when it is
+ * skipped or suppressed, the claim that prevents a double send, and the recorded outcome. Push
+ * alerts follow the mail instead (`mailAlerts.ts`).
  */
 import { NotificationProviderType, Prisma } from '@prisma/client';
 import { prisma } from '../../db/prisma';
-import { discordUserId, vapidKeys } from '../../utils/config';
+import { discordUserId } from '../../utils/config';
 import { logDebug, logError, logEvent, logWarn } from '../../utils/log';
 import { missedRequests } from '../missedRequests';
 import { suppressNotifications } from '../notificationSuppression';
-import { isSuspended } from '../suspension';
 import {
   NotificationPayload,
   NotificationProvider,
   NotificationResult,
 } from './NotificationProvider';
-import { AlertMessage, devicesOf, PushOutcome, sendToDevice } from './webPush';
 
 const MAX_DELIVERY_ATTEMPTS = 4;
-/** A push alert shows this much of the step's text at most. */
-const ALERT_BODY_MAX = 180;
 
 type ActionWithApplication = Prisma.ActionGetPayload<{ include: { application: true } }>;
 
@@ -52,42 +48,6 @@ export async function deliverActionNotification(actionId: string, provider: Noti
   await recordResult(actionId, 'DISCORD', result);
   reportResult(actionId, 'DISCORD', result);
 }
-
-/**
- * Sends the action's push alert to every device of its user that turned alerts on. Delivered
- * once any device took it, so no device ever gets it twice; throws only when no device took it
- * and a try was worth repeating, so the queue tries again.
- */
-export async function deliverActionPushAlert(actionId: string) {
-  const action = await loadAction(actionId);
-  if (!action) {
-    logWarn('notification_failed', { reason: 'action_not_found', actionId, provider: 'WEB_PUSH' });
-    return;
-  }
-  if (!vapidKeys()) {
-    logDebug('notification_skipped', { reason: 'alerts_not_set_up', actionId });
-    return;
-  }
-  if (!(await stillWanted(action, 'WEB_PUSH'))) return;
-  if (await isSuspended(action.application.userId)) {
-    logDebug('notification_skipped', { reason: 'account_suspended', actionId });
-    return;
-  }
-  const devices = await devicesOf(action.application.userId);
-  if (!devices.length) {
-    logDebug('notification_skipped', { reason: 'no_devices', actionId });
-    return;
-  }
-  if (!(await claimAndRecheck(actionId, 'WEB_PUSH'))) return;
-  const message = stepAlert(action);
-  // The topic lets a push service replace an alert for this action that is still waiting.
-  const topic = action.id.replace(/-/g, '');
-  const outcomes = await Promise.all(devices.map((device) => sendToDevice(device, message, topic)));
-  const result = pushResult(outcomes);
-  await recordResult(actionId, 'WEB_PUSH', result);
-  reportResult(actionId, 'WEB_PUSH', result);
-}
-
 /** A step from a mail whose request is missed already: an old mail read late (`missedRequests.ts`). */
 async function isMissed(action: ActionWithApplication) {
   if (!action.emailId) return false;
@@ -182,32 +142,7 @@ function payloadFor(action: ActionWithApplication): NotificationPayload {
     deadlinePrecision: action.deadlinePrecision,
   };
 }
-
-/**
- * The push alert for a step (owner, 30 Oct 2026): the company and the step, never mail text. A
- * step with no words of its own shows its kind ("Follow up required"), as the app does.
- */
-function stepAlert(action: ActionWithApplication): AlertMessage {
-  const kind = action.type.replace(/_/g, ' ').toLowerCase();
-  const text = action.description || kind.charAt(0).toUpperCase() + kind.slice(1);
-  return {
-    title: action.application.companyName,
-    body: text.length > ALERT_BODY_MAX ? `${text.slice(0, ALERT_BODY_MAX - 1)}…` : text,
-    url: `/applications/${action.applicationId}`,
-    tag: action.id,
-  };
-}
-
-/** Delivered if any device took it; otherwise retried only when a failure may pass. */
-function pushResult(outcomes: PushOutcome[]): NotificationResult {
-  if (outcomes.includes('sent')) return { success: true, retryable: false };
-  const count = (outcome: PushOutcome) => outcomes.filter((o) => o === outcome).length;
-  const errorDetails = `No device took the alert (gone ${count('gone')}, busy or unreachable ${count('retryable')}, refused ${count('failed')}).`;
-  return outcomes.includes('retryable')
-    ? { success: false, retryable: true, errorCategory: 'PushServiceUnavailable', errorDetails }
-    : { success: false, retryable: false, errorCategory: 'PushRefused', errorDetails };
-}
-
+ 
 function deliveryStatus(result: NotificationResult) {
   if (result.success) return 'DELIVERED';
   return result.retryable ? 'FAILED_RETRYABLE' : 'FAILED_PERMANENT';
