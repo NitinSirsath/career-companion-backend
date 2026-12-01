@@ -203,6 +203,45 @@ describe('reply choices and "Write with AI" (COM-197)', () => {
     expect(none.body.error.details).toMatchObject({ reason: 'NOT_SET_UP' });
   });
 
+  it('improves the reply the user wrote, one of three ways (owner, 1 Dec 2026)', async () => {
+    const provider = fakeProviderClient({
+      extraction: () => ({
+        draft: 'Hi Priya,\n\nI am free on **Tuesday** after 3 PM.\n\nBest,\nNitin',
+      }),
+    });
+    vi.mocked(createProviderClient).mockReturnValue(provider);
+    const res = await draftFor({ improve: 'formal', text: 'hi priya, free tue after 3' });
+    expect(res.status).toBe(200);
+    expect(ReplyDraftResponseSchema.parse(res.body).text).toBe(
+      'Hi Priya,\n\nI am free on Tuesday after 3 PM.\n\nBest,\nNitin',
+    );
+    const [[call]] = provider.generateStructured.mock.calls;
+    expect(call.contract.version).toBe('reply-improve/v1');
+    expect(call.contract.schemaName).toBe('reply_improve');
+    const input = JSON.parse(call.input);
+    expect(input).toMatchObject({
+      text: 'hi priya, free tue after 3',
+      how: 'formal',
+      userName: 'Nitin',
+    });
+    // Only what AI_DATA_SENT_SUMMARY and the privacy policy name. A new field needs both changed.
+    expect(Object.keys(input).sort()).toEqual(['how', 'messages', 'text', 'userName']);
+    expect((await prisma.aIUsageDay.findFirstOrThrow({ where: { userId: owner } })).calls).toBe(1);
+  });
+
+  it('takes improve only with the text, and without a choice or hint', async () => {
+    for (const body of [
+      { improve: 'better' },
+      { text: 'hello' },
+      { improve: 'better', text: '   ' },
+      { improve: 'better', text: 'hello', hint: 'be nice' },
+      { improve: 'better', text: 'hello', choice: 'Send my free times' },
+      { improve: 'louder', text: 'hello' },
+      { improve: 'better', text: 'x'.repeat(6001) },
+    ])
+      expect((await draftFor(body)).status).toBe(400);
+  });
+
   it('refuses a draft when nobody else wrote in the conversation', async () => {
     vi.mocked(readMailThread).mockResolvedValue({
       threadId: 't-draft',

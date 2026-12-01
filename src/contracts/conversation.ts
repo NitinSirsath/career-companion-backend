@@ -319,15 +319,32 @@ export type ReadReplyAgainResponse = z.infer<typeof ReadReplyAgainResponseSchema
 
 // ─── POST /api/conversations/:key/reply-draft ───────────────────────────────
 
+/** How "Improve" rewrites the user's reply (owner, 1 Dec 2026). */
+export const REPLY_IMPROVE_STYLES = ['better', 'shorter', 'formal'] as const;
+export type ReplyImproveStyle = (typeof REPLY_IMPROVE_STYLES)[number];
+/** The longest reply "Improve" takes, as the longest draft the AI gives back. */
+export const REPLY_IMPROVE_TEXT_LIMIT = 6000;
+
 /**
  * Asks the AI for a reply draft (owner, 24 Oct 2026): from a reply choice, a one-line hint, or
- * neither. One call toward the daily limit. 409 AI_ACCESS_UNAVAILABLE when the AI cannot be used
- * now (its details as for the sample test); 502 AI_DRAFT_FAILED when its answer was unusable.
+ * neither. Or, with `improve` and `text` (owner, 1 Dec 2026), the reply the user wrote, rewritten:
+ * then no choice and no hint. One call toward the daily limit. 409 AI_ACCESS_UNAVAILABLE when the
+ * AI cannot be used now (its details as for the sample test); 502 AI_DRAFT_FAILED when its answer
+ * was unusable.
  */
-export const ReplyDraftRequestSchema = z.strictObject({
-  choice: z.string().trim().min(1).max(60).optional(),
-  hint: z.string().trim().min(1).max(200).optional(),
-});
+export const ReplyDraftRequestSchema = z
+  .strictObject({
+    choice: z.string().trim().min(1).max(60).optional(),
+    hint: z.string().trim().min(1).max(200).optional(),
+    improve: z.enum(REPLY_IMPROVE_STYLES).optional(),
+    text: z.string().trim().min(1).max(REPLY_IMPROVE_TEXT_LIMIT).optional(),
+  })
+  .refine((body) => !body.improve === !body.text, {
+    message: 'improve and text go together',
+  })
+  .refine((body) => !body.improve || (!body.choice && !body.hint), {
+    message: 'improve takes no choice or hint',
+  });
 export type ReplyDraftRequest = z.infer<typeof ReplyDraftRequestSchema>;
 
 /**
