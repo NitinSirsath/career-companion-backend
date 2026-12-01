@@ -5,6 +5,7 @@ import { NOT_JOB_MAIL_FORGETS } from '../mailRetention';
 import { fetchMessageBody, fetchMessageMetadata } from '../gmailFetcher';
 import { boundedBody } from '../mailText';
 import { matchEmailToApplication } from '../matcher';
+import { queueMailAlert } from '../notifications/mailAlerts';
 import { askRules } from '../emailRequest';
 import { isMassOutreach, noReplySenders, saysNoReply, senderName } from '../mailSender';
 import { tidyRequestsOf } from '../requestUpkeep';
@@ -428,6 +429,8 @@ async function finishEmail(userId: string, emailId: string, decision: string | n
       ...(decision === 'IRRELEVANT' ? NOT_JOB_MAIL_FORGETS : {}),
     },
   });
+  // Last, when the mail shows in the lists as it will stay: its alert follows Needs action's rule.
+  if (decision !== 'IRRELEVANT') await queueMailAlert(emailId);
 }
 
 /** Pin the version with the first durable extraction row, under the email lock. Existing held,
