@@ -4,6 +4,8 @@
  */
 import type {
   AlertKeyResponse,
+  CheckAlertDeviceRequest,
+  CheckAlertDeviceResponse,
   TurnOffAlertsRequest,
   TurnOffAlertsResponse,
   TurnOnAlertsRequest,
@@ -56,7 +58,8 @@ export async function turnOnAlerts(
   const device = await prisma.pushDevice.upsert({
     where: { endpoint: request.endpoint },
     create: { userId, endpoint: request.endpoint, ...keys },
-    update: { userId, ...keys },
+    // Turning on again is a fresh start: refusals counted before no longer count.
+    update: { userId, ...keys, failCount: 0 },
   });
   const outcome = await sendToDevice(device, FIRST_ALERT);
   if (outcome === 'gone')
@@ -76,4 +79,26 @@ export async function turnOffAlerts(
   });
   if (count) logEvent('alerts_turned_off', { userId, host: pushHost(request.endpoint) });
   return { on: false };
+}
+
+/**
+ * Whose device this is, asked by the app each time it opens (owner, 1 Dec 2026). A device saved for
+ * another user is removed from them: on a shared browser the next person must never get their
+ * alerts. The other user is never logged.
+ */
+export async function checkAlertDevice(
+  userId: string,
+  request: CheckAlertDeviceRequest,
+): Promise<CheckAlertDeviceResponse> {
+  const device = await prisma.pushDevice.findUnique({
+    where: { endpoint: request.endpoint },
+    select: { id: true, userId: true },
+  });
+  if (!device) return { state: 'unknown' };
+  if (device.userId === userId) return { state: 'mine' };
+  const { count } = await prisma.pushDevice.deleteMany({
+    where: { id: device.id, userId: device.userId },
+  });
+  if (count) logEvent('alerts_device_moved_away', { userId, host: pushHost(request.endpoint) });
+  return { state: 'other' };
 }
