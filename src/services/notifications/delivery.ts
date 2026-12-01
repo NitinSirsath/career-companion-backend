@@ -142,7 +142,7 @@ function payloadFor(action: ActionWithApplication): NotificationPayload {
     deadlinePrecision: action.deadlinePrecision,
   };
 }
- 
+
 function deliveryStatus(result: NotificationResult) {
   if (result.success) return 'DELIVERED';
   return result.retryable ? 'FAILED_RETRYABLE' : 'FAILED_PERMANENT';
