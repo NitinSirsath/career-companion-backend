@@ -20,7 +20,7 @@ export async function startNotificationWorker() {
   });
   logDebug('worker_registered', { queue: NOTIFICATION_JOB });
 }
- 
+
 /**
  * Push alerts per action moved to the mails (owner, 1 Dec 2026). This worker stays one release, so
  * the jobs queued before the change complete and send nothing.
