@@ -5,12 +5,16 @@ import { startGmailSyncWorker } from './gmailSyncJob';
 import { MAIL_CLEANUP_QUEUE, startMailCleanupWorker } from './mailCleanupJob';
 import { DECLINE_CLOSE_QUEUE, startDeclineCloseWorker } from './declineCloseJob';
 import { startEmailProcessingWorker } from './emailProcessingJob';
-import { startNotificationWorker, startWebPushNotificationWorker } from './notificationJob';
+import {
+  startMailAlertWorker,
+  startNotificationWorker,
+  startWebPushNotificationWorker,
+} from './notificationJob';
 import { startRelevanceTriageWorker } from './relevanceTriageJob';
 import { startReanalysisWorker } from './reanalysisJob';
 import { startReplyReadingWorker } from './replyReadingJob';
 import { REQUEST_UPKEEP_QUEUE, startRequestUpkeepWorker } from './requestUpkeepJob';
-import { WEB_PUSH_NOTIFICATION_JOB } from '../services/enqueue';
+import { MAIL_ALERT_JOB, WEB_PUSH_NOTIFICATION_JOB } from '../services/enqueue';
 import { stopQueue, QUEUE_NAMES } from '../services/queue';
 import { errorCategory } from '../utils/errorCategory';
 import { logEvent, logError } from '../utils/log';
@@ -46,6 +50,11 @@ export function defaultWorkers(): WorkerRegistration[] {
       queue: WEB_PUSH_NOTIFICATION_JOB,
       start: startWebPushNotificationWorker,
       failureEvent: 'web_push_worker_start_failed',
+    },
+    {
+      queue: MAIL_ALERT_JOB,
+      start: startMailAlertWorker,
+      failureEvent: 'mail_alert_worker_start_failed',
     },
     {
       queue: QUEUE_NAMES[3],
