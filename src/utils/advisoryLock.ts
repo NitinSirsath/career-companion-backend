@@ -17,6 +17,8 @@ export const LOCK_NAMESPACE = {
   newAccounts: 0x4d435005,
   /** Starting a Reanalyze, so two clicks or two tabs cannot start two runs at once. */
   reanalysis: 0x4d435006,
+  /** Taking a user's due mail alerts, so two runs never send the same alert. */
+  mailAlerts: 0x4d435007,
 } as const;
 
 /** Holds the lock until the surrounding transaction ends. */
