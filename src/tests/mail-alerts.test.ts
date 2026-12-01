@@ -65,7 +65,7 @@ interface MailOptions {
   sender?: string;
   applicationId?: string;
   requestUserState?: 'DONE';
-  /** What the AI read, over a step from Acme. */
+  /** What the AI read, over a step from Acme Labs. */
   read?: Record<string, unknown>;
 }
 
