@@ -4,7 +4,11 @@ import request from 'supertest';
 import { WebPushError } from 'web-push';
 import { app } from '../index';
 import { prisma } from '../db/prisma';
-import { AlertKeyResponseSchema, TurnOnAlertsResponseSchema } from '../contracts';
+import {
+  AlertKeyResponseSchema,
+  CheckAlertDeviceResponseSchema,
+  TurnOnAlertsResponseSchema,
+} from '../contracts';
 
 const { sendNotification } = vi.hoisted(() => ({ sendNotification: vi.fn() }));
 vi.mock('web-push', async (importOriginal) => {
@@ -32,6 +36,8 @@ const turnOn = (
 ) => request(app).post('/api/alerts/devices').set(as(email)).send(body);
 const turnOff = (email: string, endpoint = ENDPOINT) =>
   request(app).post('/api/alerts/devices/off').set(as(email)).send({ endpoint });
+const check = (email: string, endpoint = ENDPOINT) =>
+  request(app).post('/api/alerts/devices/check').set(as(email)).send({ endpoint });
 const devices = () =>
   prisma.pushDevice.findMany({
     where: { userId: { in: [alice, bob] } },
@@ -120,12 +126,17 @@ describe('POST /api/alerts/devices', () => {
     expect(options.topic).toBeUndefined();
   });
 
-  it('turns on again without a second row, with the new keys', async () => {
+  it('turns on again without a second row, with the new keys and no refusals counted', async () => {
     await turnOn(ALICE);
+    await prisma.pushDevice.updateMany({ where: { endpoint: ENDPOINT }, data: { failCount: 2 } });
+    sendNotification.mockRejectedValueOnce(
+      new WebPushError('Received unexpected response code', 403, {}, '', ENDPOINT),
+    );
     const res = await turnOn(ALICE, { endpoint: ENDPOINT, keys: { p256dh: 'BPnew', auth: 'new' } });
     expect(res.status).toBe(200);
+    expect(res.body).toEqual({ on: true, firstAlertSent: false });
     expect(await devices()).toEqual([
-      expect.objectContaining({ userId: alice, p256dh: 'BPnew', auth: 'new' }),
+      expect.objectContaining({ userId: alice, p256dh: 'BPnew', auth: 'new', failCount: 1 }),
     ]);
   });
 
@@ -232,11 +243,49 @@ describe('POST /api/alerts/devices/off', () => {
   });
 });
 
+describe('POST /api/alerts/devices/check', () => {
+  it("says mine for the user's own device, and changes nothing", async () => {
+    await turnOn(ALICE);
+    const res = await check(ALICE);
+    expect(res.status).toBe(200);
+    expect(CheckAlertDeviceResponseSchema.parse(res.body)).toEqual({ state: 'mine' });
+    expect(await devices()).toEqual([expect.objectContaining({ userId: alice })]);
+  });
+
+  it("says other for another user's device, and removes it from them", async () => {
+    await turnOn(ALICE);
+    let res: request.Response | undefined;
+    const logs = await captureLogs(async () => {
+      res = await check(BOB);
+    });
+    expect(res?.status).toBe(200);
+    expect(res?.body).toEqual({ state: 'other' });
+    expect(await devices()).toEqual([]);
+    expect(logs).toContain('alerts_device_moved_away');
+    for (const secret of [alice, 'alice-laptop-secret-path']) expect(logs).not.toContain(secret);
+    // The browser then drops its address; a later check finds nothing.
+    expect((await check(BOB)).body).toEqual({ state: 'unknown' });
+  });
+
+  it('says unknown for an address that is not saved', async () => {
+    const res = await check(ALICE);
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ state: 'unknown' });
+  });
+
+  it('refuses an address that is not https', async () => {
+    const res = await check(ALICE, 'http://fcm.googleapis.com/fcm/send/x');
+    expect(res.status).toBe(400);
+    expect(res.body.error.code).toBe('VALIDATION_ERROR');
+  });
+});
+
 it('refuses every alert call without a signed-in user', async () => {
   for (const call of [
     request(app).get('/api/alerts/key'),
     request(app).post('/api/alerts/devices').send({ endpoint: ENDPOINT, keys: KEYS }),
     request(app).post('/api/alerts/devices/off').send({ endpoint: ENDPOINT }),
+    request(app).post('/api/alerts/devices/check').send({ endpoint: ENDPOINT }),
   ])
     expect((await call).status).toBe(401);
   expect(sendNotification).not.toHaveBeenCalled();
