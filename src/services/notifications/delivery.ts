@@ -48,6 +48,7 @@ export async function deliverActionNotification(actionId: string, provider: Noti
   await recordResult(actionId, 'DISCORD', result);
   reportResult(actionId, 'DISCORD', result);
 }
+
 /** A step from a mail whose request is missed already: an old mail read late (`missedRequests.ts`). */
 async function isMissed(action: ActionWithApplication) {
   if (!action.emailId) return false;
