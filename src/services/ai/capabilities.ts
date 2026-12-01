@@ -24,7 +24,13 @@ import {
   type ReplyReadInput,
   type ReplyReadV2,
 } from './replyRead';
-import { REPLY_DRAFT_CONTRACT, type ReplyDraft, type ReplyDraftInput } from './replyDraft';
+import {
+  REPLY_DRAFT_CONTRACT,
+  REPLY_IMPROVE_CONTRACT,
+  type ReplyDraft,
+  type ReplyDraftInput,
+  type ReplyImproveInput,
+} from './replyDraft';
 import type { ProviderClient } from './providers';
 
 export type BoundModels = Record<AIRole, CatalogModel>;
@@ -35,6 +41,8 @@ export interface ReplyCapabilities {
   read(input: ReplyReadInput, version?: string): Promise<AIResult<ReplyRead | ReplyReadV2>>;
   /** A draft of the user's reply, from the whole conversation. */
   write(input: ReplyDraftInput): Promise<AIResult<ReplyDraft>>;
+  /** The user's own reply, improved one of three ways. */
+  improve(input: ReplyImproveInput): Promise<AIResult<ReplyDraft>>;
 }
 
 export interface AICapabilities {
@@ -131,6 +139,13 @@ export function bindCapabilities(client: ProviderClient, models: BoundModels): A
       },
       write: (input) =>
         run(client, REPLY_DRAFT_CONTRACT, models[REPLY_DRAFT_CONTRACT.role], JSON.stringify(input)),
+      improve: (input) =>
+        run(
+          client,
+          REPLY_IMPROVE_CONTRACT,
+          models[REPLY_IMPROVE_CONTRACT.role],
+          JSON.stringify(input),
+        ),
     },
   };
 }
