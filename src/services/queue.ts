@@ -19,6 +19,7 @@ export const QUEUE_NAMES = [
   'decline-close-job',
   'reanalysis-job',
   'request-upkeep-job',
+  'mail-alert-job',
 ] as const;
 
 /**

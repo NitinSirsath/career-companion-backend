@@ -44,3 +44,18 @@ export type TurnOffAlertsRequest = z.infer<typeof TurnOffAlertsRequestSchema>;
 
 export const TurnOffAlertsResponseSchema = z.object({ on: z.literal(false) });
 export type TurnOffAlertsResponse = z.infer<typeof TurnOffAlertsResponseSchema>;
+
+// ─── POST /api/alerts/devices/check ─────────────────────────────────────────
+
+/**
+ * Whose device this browser's push address is (owner, 1 Dec 2026). The app asks once each time it
+ * opens: an address saved for someone else is removed from them, and the browser drops it.
+ */
+export const CheckAlertDeviceRequestSchema = z.object({ endpoint: Endpoint });
+export type CheckAlertDeviceRequest = z.infer<typeof CheckAlertDeviceRequestSchema>;
+
+/** mine: saved for this user. other: was saved for another user, now removed. unknown: not saved. */
+export const CheckAlertDeviceResponseSchema = z.object({
+  state: z.enum(['mine', 'other', 'unknown']),
+});
+export type CheckAlertDeviceResponse = z.infer<typeof CheckAlertDeviceResponseSchema>;

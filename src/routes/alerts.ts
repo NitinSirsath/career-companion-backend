@@ -5,14 +5,21 @@
  *                                 "not available" when the server has no alert keys
  *   POST /api/alerts/devices      turn alerts on for this device and send it the first alert
  *   POST /api/alerts/devices/off  turn alerts off for this device
+ *   POST /api/alerts/devices/check
+ *                                 whose device this is: mine, another user's (then removed from
+ *                                 them), or unknown
  *
  * The user always comes from the session. Request bodies are never logged: they hold the
  * device's keys.
  */
 import { NextFunction, Request, Response, Router } from 'express';
-import { TurnOffAlertsRequestSchema, TurnOnAlertsRequestSchema } from '../contracts/alerts';
+import {
+  CheckAlertDeviceRequestSchema,
+  TurnOffAlertsRequestSchema,
+  TurnOnAlertsRequestSchema,
+} from '../contracts/alerts';
 import { requireAuth } from '../middleware/auth';
-import { alertKey, turnOffAlerts, turnOnAlerts } from '../services/alerts';
+import { alertKey, checkAlertDevice, turnOffAlerts, turnOnAlerts } from '../services/alerts';
 
 const router = Router();
 router.use(requireAuth);
@@ -40,6 +47,13 @@ router.post(
 router.post(
   '/devices/off',
   handle((req) => turnOffAlerts(req.auth!.user.id, TurnOffAlertsRequestSchema.parse(req.body))),
+);
+
+router.post(
+  '/devices/check',
+  handle((req) =>
+    checkAlertDevice(req.auth!.user.id, CheckAlertDeviceRequestSchema.parse(req.body)),
+  ),
 );
 
 export const alertsRouter = router;

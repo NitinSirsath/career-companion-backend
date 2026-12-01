@@ -53,6 +53,7 @@ model User {
   applyTasks          ApplyTask[]
   sandboxMessages     SandboxMessage[]
   pushDevices         PushDevice[]
+  mailAlerts          MailAlert[]
   mailScanDays        MailScanDay[]
   ownerMessages       OwnerMessage[]
   messageDismissals   OwnerMessageDismissal[]
@@ -254,6 +255,7 @@ model Email {
   events        ApplicationEvent[]
   statusChanges StatusChange[]
   actions       Action[]
+  mailAlert     MailAlert?
 
   @@unique([userId, gmailMessageId]) // idempotency constraint
   @@index([userId])
@@ -657,11 +659,53 @@ model PushDevice {
   createdAt  DateTime  @default(now())
   /// The last time the push service took an alert for this device.
   lastUsedAt DateTime?
+  /// Refusals in a row from the push service (owner, 1 Dec 2026): the third removes the device, a
+  /// taken alert starts the count again.
+  failCount  Int       @default(0)
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
   @@map("push_devices")
+}
+
+/// STEP: a step to do now. FOLLOW_UP: a follow-up, alerted on its day.
+enum MailAlertKind {
+  STEP
+  FOLLOW_UP
+}
+
+/// SKIPPED: not sent, and never will be (`reason` says why). FAILED: not every device took it.
+enum MailAlertStatus {
+  PENDING
+  SENT
+  SKIPPED
+  FAILED
+}
+
+/// The push alert for one mail that needs the user (owner, 1 Dec 2026), decided once, when the AI
+/// first reads the mail: never a second one for the same mail. Sent when due to each of the user's
+/// devices that has not taken it yet (`sentDeviceIds`).
+model MailAlert {
+  id            String          @id @default(uuid()) @db.Uuid
+  userId        String          @db.Uuid
+  emailId       String          @unique @db.Uuid
+  kind          MailAlertKind
+  dueAt         DateTime
+  status        MailAlertStatus @default(PENDING)
+  sentDeviceIds String[]        @default([])
+  attemptCount  Int             @default(0)
+  claimedAt     DateTime?
+  sentAt        DateTime?
+  /// Why it was skipped or failed, as a short code.
+  reason        String?
+  createdAt     DateTime        @default(now())
+
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  email Email @relation(fields: [emailId], references: [id], onDelete: Cascade)
+
+  @@index([userId, status, dueAt])
+  @@map("mail_alerts")
 }
 
 enum AIOperationStatus {
