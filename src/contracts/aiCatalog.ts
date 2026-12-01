@@ -89,10 +89,11 @@ export const AI_SUBSCRIPTION_NOTE =
  * What Career Companion sends to the chosen provider (shown before consent). The sentence on the
  * user's own replies and drafts is new (owner, 24 Oct 2026: the text changes, no new consent
  * prompt). Since 1 Nov 2026 the draft part also names the hint, the reply choice and the first
- * name a draft sends (`services/replyDraft.ts`), under the same rule.
+ * name a draft sends (`services/replyDraft.ts`), under the same rule; since 1 Dec 2026 also the
+ * reply the user asks the AI to improve.
  */
 export const AI_DATA_SENT_SUMMARY =
-  'For each new email: sender, subject, Gmail labels and a short preview (up to 1,000 characters). For job-related emails, also the email text (up to 8,000 characters). When a conversation still needs something from you, also the new text of your own replies in it. When you ask to reanalyze a conversation, the same again for its job mails and your replies in it. When you ask the AI to write a reply, the whole conversation, any hint you type or reply choice you click, and your first name. Nothing else from your mailbox is sent.';
+  'For each new email: sender, subject, Gmail labels and a short preview (up to 1,000 characters). For job-related emails, also the email text (up to 8,000 characters). When a conversation still needs something from you, also the new text of your own replies in it. When you ask to reanalyze a conversation, the same again for its job mails and your replies in it. When you ask the AI to write or improve a reply, the whole conversation, any hint you type or reply choice you click, the reply you ask it to improve, and your first name. Nothing else from your mailbox is sent.';
 
 const GPT_6_LUNA: CatalogModel = {
   id: 'openai/gpt-6-luna',
