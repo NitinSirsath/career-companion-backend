@@ -168,3 +168,186 @@ afterAll(async () => {
   await prisma.user.deleteMany({ where: { email: { endsWith: DOMAIN } } });
 });
 
+describe('which mails get an alert', () => {
+  it('gives a new mail with a step one alert, due in a minute, and queues its send', async () => {
+    const before = Date.now();
+    const { id } = await mail();
+    await queueMailAlert(id);
+    await queueMailAlert(id);
+    const [alert] = await alertsOf();
+    expect(alert).toMatchObject({ emailId: id, kind: 'STEP', status: 'PENDING', attemptCount: 0 });
+    expect(alert.dueAt.getTime()).toBeGreaterThanOrEqual(before + MINUTE);
+    expect(alert.dueAt.getTime()).toBeLessThanOrEqual(Date.now() + MINUTE);
+    expect(await alertsOf()).toHaveLength(1);
+    expect(sends('mail-alert-job')).toEqual([
+      [
+        'mail-alert-job',
+        { userId: owner },
+        {
+          singletonKey: `mail-alert:${owner}:${alert.dueAt.toISOString()}`,
+          startAfter: alert.dueAt,
+          retryLimit: 3,
+          retryDelay: 60,
+          retryBackoff: true,
+        },
+      ],
+    ]);
+  });
+
+  it('alerts only for a mail that came in the last 24 hours', async () => {
+    const old = await mail({ receivedAt: new Date(Date.now() - 25 * HOUR) });
+    const recent = await mail({ receivedAt: new Date(Date.now() - 23 * HOUR) });
+    await queueMailAlert(old.id);
+    await queueMailAlert(recent.id);
+    expect((await alertsOf()).map((alert) => alert.emailId)).toEqual([recent.id]);
+  });
+
+  it('never alerts for a mail with no step, or a fake offer', async () => {
+    const nothing = await mail({ read: { actionRequired: false, requestedAction: null } });
+    const fake = await mail({ read: { fakeOfferWarning: 'Asks for a training fee' } });
+    await queueMailAlert(nothing.id);
+    await queueMailAlert(fake.id);
+    expect(await alertsOf()).toEqual([]);
+    expect(sends('mail-alert-job')).toEqual([]);
+  });
+
+  it('alerts only for the open request of its conversation, as Needs action lists it', async () => {
+    // A newer mail in the same conversation asks instead.
+    const asked = await mail({ threadId: 't-newer', receivedAt: new Date(Date.now() - 2 * HOUR) });
+    await mail({ threadId: 't-newer', receivedAt: new Date(Date.now() - HOUR) });
+    // The user replied after it.
+    const replied = await mail({ threadId: 't-replied', receivedAt: new Date(Date.now() - HOUR) });
+    await prisma.outgoingEmail.create({
+      data: { userId: owner, gmailMessageId: 'reply-1', threadId: 't-replied', sentAt: new Date() },
+    });
+    // The user said it is done.
+    const done = await mail({ requestUserState: 'DONE' });
+    for (const { id } of [asked, replied, done]) await queueMailAlert(id);
+    expect(await alertsOf()).toEqual([]);
+
+    // A mail with no thread is a conversation by itself.
+    const alone = await mail({ threadId: null });
+    await queueMailAlert(alone.id);
+    expect(await alertOf(alone.id)).toMatchObject({ kind: 'STEP' });
+  });
+
+  it('never alerts for a mail of an archived application', async () => {
+    const archived = await prisma.application.create({
+      data: { userId: owner, companyName: 'Acme Labs', archivedAt: new Date() },
+    });
+    const { id } = await mail({ applicationId: archived.id });
+    await queueMailAlert(id);
+    expect(await alertOf(id)).toBeNull();
+  });
+
+  it('alerts for a follow-up on its day at 9 AM in the app time zone, never without a date', async () => {
+    const day = new Date(Date.now() + 5 * DAY).toISOString().slice(0, 10);
+    const followUp = { actionRequired: false, requestedAction: null, followUpRequired: true };
+    const later = await mail({ read: { ...followUp, followUpDate: day } });
+    // Its day came already, so it goes out with the other new mails.
+    const yesterday = new Date(Date.now() - DAY).toISOString().slice(0, 10);
+    const past = await mail({ read: { ...followUp, followUpDate: yesterday } });
+    const vague = await mail({ read: { ...followUp, followUpDate: 'in a few weeks' } });
+    for (const { id } of [later, past, vague]) await queueMailAlert(id);
+
+    // 09:00 in Asia/Kolkata is 03:30 UTC.
+    expect(await alertOf(later.id)).toMatchObject({
+      kind: 'FOLLOW_UP',
+      dueAt: new Date(`${day}T03:30:00.000Z`),
+    });
+    const soon = await alertOf(past.id);
+    expect(soon?.kind).toBe('FOLLOW_UP');
+    expect(soon!.dueAt.getTime()).toBeLessThanOrEqual(Date.now() + MINUTE);
+    expect(soon!.dueAt.getTime()).toBeGreaterThan(Date.now());
+    expect(await alertOf(vague.id)).toBeNull();
+  });
+
+  it('makes no alert while the server has no alert keys', async () => {
+    setServerKeys(false);
+    const { id } = await mail();
+    await queueMailAlert(id);
+    expect(await alertOf(id)).toBeNull();
+  });
+});
+
+describe('from the first read to the device', () => {
+  const relevant = {
+    decision: 'RELEVANT',
+    category: 'INTERVIEW',
+    confidence: 0.95,
+    reasoning: 'x',
+  };
+  const extraction = JobExtractionV12Schema.parse({
+    ...Object.fromEntries(Object.keys(JobExtractionV12Schema.shape).map((key) => [key, null])),
+    companyName: 'Northwind Robotics',
+    jobTitle: 'Platform Engineer',
+    actionRequired: true,
+    requestedAction: 'Confirm the interview time',
+  });
+  const job = (emailId: string) =>
+    ({
+      id: `job-${emailId}`,
+      data: { userId: owner, emailId },
+      retryCount: 0,
+      retryLimit: 3,
+    }) as JobWithMetadata<EmailProcessingJobData>;
+
+  it('alerts a new mail with no application once, after its first read; the tap opens the mail', async () => {
+    process.env.AI_USER_DAILY_CALL_LIMIT = '100';
+    await configureAI(owner);
+    vi.mocked(fetchMessageMetadata).mockResolvedValue({ labelIds: ['INBOX'], snippet: 'Hi' });
+    vi.mocked(fetchMessageBody).mockResolvedValue('Please confirm the interview time.');
+    vi.mocked(createProviderClient).mockReturnValue(
+      fakeProviderClient({ classification: relevant, extraction }),
+    );
+    const email = await prisma.email.create({
+      data: {
+        userId: owner,
+        gmailMessageId: `alert-${++counter}`,
+        threadId: 'thread-first-read',
+        subject: 'Interview',
+        sender: 'Priya Nair <priya@northwind.example>',
+        receivedAt: new Date(Date.now() - 5 * MINUTE),
+      },
+    });
+    await processEmailJob(job(email.id));
+    const alert = await alertOf(email.id);
+    expect(alert).toMatchObject({ kind: 'STEP', status: 'PENDING' });
+    expect(sends('mail-alert-job')).toHaveLength(1);
+
+    // A second run of the job takes the saved read over and adds nothing.
+    await processEmailJob(job(email.id));
+    expect(await alertsOf()).toHaveLength(1);
+    expect(sends('mail-alert-job')).toHaveLength(1);
+
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(alert!.dueAt);
+    await deliver();
+    expect(sentTo()).toEqual([PHONE, LAPTOP].sort());
+    expect(payloads()).toEqual(
+      Array(2).fill({
+        title: 'Northwind Robotics',
+        body: 'Confirm the interview time',
+        url: '/mails/thread-first-read',
+        tag: 'mail-thread-first-read',
+      }),
+    );
+    expect(await alertOf(email.id)).toMatchObject({ status: 'SENT' });
+  });
+
+  it('never alerts for a link to an application, by hand or by the hourly second look', async () => {
+    const work = await prisma.application.create({
+      data: { userId: owner, companyName: 'Acme Labs', jobTitle: 'Engineer' },
+    });
+    // Mails read while the server had no alert keys: none got an alert then.
+    const byUpkeep = await mail();
+    const byHand = await mail({ read: { companyName: 'Initech' } });
+    await matchEmailToApplication(byUpkeep.id);
+    await resolveEmailMatch(owner, byHand.id, work.id);
+    expect(await prisma.email.count({ where: { userId: owner, applicationId: work.id } })).toBe(2);
+    expect(await alertsOf()).toEqual([]);
+    expect(sends('mail-alert-job')).toEqual([]);
+    expect(sends('discord-notification-job')).toHaveLength(2);
+  });
+});
+
