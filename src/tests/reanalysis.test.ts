@@ -469,6 +469,21 @@ describe('to-dos, links and alerts (traps 14-17)', () => {
     ).toBeGreaterThan(0);
     expect(enqueueNotificationJob).not.toHaveBeenCalled();
   });
+
+  it('makes no mail alert for a new step, even on a mail of today (owner, 1 Dec 2026)', async () => {
+    vi.stubEnv('VAPID_PUBLIC_KEY', 'server-public-key');
+    vi.stubEnv('VAPID_PRIVATE_KEY', 'server-private-key');
+    vi.stubEnv('VAPID_SUBJECT', 'mailto:alerts@northlist.test');
+    try {
+      const mail = await jobMail('t-today', new Date(Date.now() - DAY / 24));
+      fakeAI({ read: () => ({ actionRequired: true, requestedAction: 'Book a slot' }) });
+      await reanalyze('t-today');
+      expect(await resultOf(mail.id)).toMatchObject({ requestedAction: 'Book a slot' });
+      expect(await prisma.mailAlert.count({ where: { userId: owner } })).toBe(0);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
 });
 
 describe('Gmail and changes during a run (traps 23-28)', () => {
