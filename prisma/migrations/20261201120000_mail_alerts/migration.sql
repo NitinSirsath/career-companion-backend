@@ -39,3 +39,4 @@ ALTER TABLE "mail_alerts" ADD CONSTRAINT "mail_alerts_userId_fkey" FOREIGN KEY (
 
 -- AddForeignKey
 ALTER TABLE "mail_alerts" ADD CONSTRAINT "mail_alerts_emailId_fkey" FOREIGN KEY ("emailId") REFERENCES "emails"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
