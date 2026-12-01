@@ -93,7 +93,10 @@ export async function enqueueAiResume(userId: string, pauseEndsAt: Date): Promis
 }
 
 export const NOTIFICATION_JOB = 'discord-notification-job';
-/** Push alerts on the user's devices (owner, 30 Oct 2026), next to the Discord notification. */
+/**
+ * The push alert per action, before alerts moved to the mails (owner, 1 Dec 2026). Nothing queues
+ * it now; its worker stays one release so jobs queued before the change complete with no alert.
+ */
 export const WEB_PUSH_NOTIFICATION_JOB =
   'web-push-notification-job' satisfies (typeof QUEUE_NAMES)[number];
 
@@ -101,21 +104,41 @@ export interface NotificationJobData {
   actionId: string;
 }
 
-/** Queues the action's notification on each channel: Discord and push alerts. */
+/** Queues the action's Discord notification. Push alerts follow the mail (`enqueueMailAlert`). */
 export async function enqueueNotificationJob(actionId: string) {
   const queue = await getQueue();
-  const retries = { singletonSeconds: 300, retryLimit: 3, retryDelay: 60, retryBackoff: true };
-  // The singleton keys are the idempotency keys.
+  // The singleton key is the idempotency key.
   await queue.send(
     NOTIFICATION_JOB,
     { actionId },
-    { singletonKey: `notify-discord-${actionId}`, ...retries },
+    {
+      singletonKey: `notify-discord-${actionId}`,
+      singletonSeconds: 300,
+      retryLimit: 3,
+      retryDelay: 60,
+      retryBackoff: true,
+    },
   );
-  await queue.send(
-    WEB_PUSH_NOTIFICATION_JOB,
-    { actionId },
-    { singletonKey: `notify-push-${actionId}`, ...retries },
-  );
+}
+
+export const MAIL_ALERT_JOB = 'mail-alert-job' satisfies (typeof QUEUE_NAMES)[number];
+
+export interface MailAlertJobData {
+  userId: string;
+}
+
+export const mailAlertJobOptions = (userId: string, dueAt: Date) => ({
+  // One job per user and send time: a job waiting for a later follow-up never holds back a step.
+  singletonKey: `mail-alert:${userId}:${dueAt.toISOString()}`,
+  startAfter: dueAt,
+  retryLimit: 3,
+  retryDelay: 60,
+  retryBackoff: true,
+});
+
+/** Sends the user's mail alerts that are due when the job runs (`mailAlertDelivery.ts`). */
+export async function enqueueMailAlert(userId: string, dueAt: Date): Promise<string | null> {
+  return (await getQueue()).send(MAIL_ALERT_JOB, { userId }, mailAlertJobOptions(userId, dueAt));
 }
 
 export const GMAIL_SYNC_JOB = 'gmail-sync-job';
