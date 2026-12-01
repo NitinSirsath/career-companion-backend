@@ -351,3 +351,203 @@ describe('from the first read to the device', () => {
   });
 });
 
+describe('sending', () => {
+  it('sends one conversation as the company and the step, once to each device', async () => {
+    const email = await mail({ threadId: 'thread-acme' });
+    await dueAlert(email.id);
+    await deliver();
+    expect(sentTo()).toEqual([PHONE, LAPTOP].sort());
+    for (const [, payload, options] of sendNotification.mock.calls) {
+      expect(JSON.parse(payload)).toEqual({
+        title: 'Acme Labs',
+        body: 'Reply with three times you are free for a call',
+        url: '/mails/thread-acme',
+        tag: 'mail-thread-acme',
+      });
+      expect(options).toMatchObject({
+        TTL: 86400,
+        urgency: 'high',
+        topic: createHash('sha256').update('thread-acme').digest('base64url').slice(0, 32),
+      });
+    }
+    const alert = await alertOf(email.id);
+    expect(alert).toMatchObject({ status: 'SENT', attemptCount: 1, reason: null });
+    expect(alert?.sentAt).toBeInstanceOf(Date);
+    expect([...alert!.sentDeviceIds].sort()).toEqual(
+      [await deviceId(PHONE), await deviceId(LAPTOP)].sort(),
+    );
+
+    await deliver();
+    expect(sendNotification).toHaveBeenCalledTimes(2);
+  });
+
+  it('names a mail by the application, then the sender, and words a follow-up for today', async () => {
+    const work = await prisma.application.create({
+      data: { userId: owner, companyName: 'Initech', jobTitle: 'Engineer' },
+    });
+    const noCompany = { companyName: null, requestedAction: null };
+    const linked = await mail({ applicationId: work.id, read: noCompany });
+    const sender = await mail({ sender: '"Sam Lee" <sam@example.com>', read: noCompany });
+    await dueAlert(linked.id);
+    await dueAlert(sender.id, { kind: 'FOLLOW_UP' });
+    await deliver();
+    const shown = payloads().map(({ title, body }) => ({ title, body }));
+    expect(shown).toContainEqual({ title: 'Initech', body: 'Open the mail to see what to do' });
+    expect(shown).toContainEqual({ title: 'Sam Lee', body: 'Follow up today' });
+
+    sendNotification.mockClear();
+    const words = { requestedAction: 'Follow up with Globex', companyName: 'Globex' };
+    const followUp = await mail({ read: words, sender: 'jobs@example.com' });
+    const long = await mail({ read: { requestedAction: 'x'.repeat(300), companyName: null } });
+    await dueAlert(followUp.id, { kind: 'FOLLOW_UP' });
+    await dueAlert(long.id);
+    await deliver();
+    const next = payloads();
+    expect(next).toContainEqual(
+      expect.objectContaining({ title: 'Globex', body: 'Today: Follow up with Globex' }),
+    );
+    const cut = next.find(({ title }) => title === 'Priya Nair');
+    expect(cut.body).toHaveLength(180);
+    expect(cut.body.endsWith('…')).toBe(true);
+  });
+
+  it('sends three conversations or more as one alert that opens Needs action', async () => {
+    await dueInOrder(['Acme Labs', 'Initech', 'Globex']);
+    await deliver();
+    expect(sentTo()).toEqual([PHONE, LAPTOP].sort());
+    expect(payloads()).toEqual(
+      Array(2).fill({
+        title: 'NorthList',
+        body: '3 mails need you: Acme Labs, Initech and Globex',
+        url: '/mails?request=open',
+        tag: 'needs-action',
+      }),
+    );
+    expect((await alertsOf()).map((alert) => alert.status)).toEqual(['SENT', 'SENT', 'SENT']);
+
+    sendNotification.mockClear();
+    await dueInOrder(['Hooli', 'Hooli', 'Umbrella', 'Stark', 'Wayne']);
+    await deliver();
+    expect(payloads()[0].body).toBe('5 mails need you: Hooli, Umbrella, Stark and 2 more');
+  });
+
+  it('sends the mails of one sync together, and waits for one due later', async () => {
+    const first = await mail();
+    const second = await mail();
+    const later = await mail();
+    await dueAlert(first.id);
+    await dueAlert(second.id, { dueAt: new Date(Date.now() + 30_000) });
+    await dueAlert(later.id, { dueAt: new Date(Date.now() + 2 * DAY) });
+    await deliver();
+    expect(sendNotification).toHaveBeenCalledTimes(4);
+    expect(await alertOf(later.id)).toMatchObject({ status: 'PENDING', attemptCount: 0 });
+  });
+
+  it('skips a mail settled before its alert went out', async () => {
+    const replied = await mail({ threadId: 't-settled' });
+    await dueAlert(replied.id);
+    await prisma.outgoingEmail.create({
+      data: { userId: owner, gmailMessageId: 'reply-2', threadId: 't-settled', sentAt: new Date() },
+    });
+    const done = await mail();
+    await dueAlert(done.id);
+    await prisma.email.update({
+      where: { id: done.id },
+      data: { requestUserState: 'DONE', requestUserStateAt: new Date() },
+    });
+    await deliver();
+    expect(sendNotification).not.toHaveBeenCalled();
+    for (const { id } of [replied, done])
+      expect(await alertOf(id)).toMatchObject({ status: 'SKIPPED', reason: 'settled' });
+  });
+
+  it('skips what is due while the account is suspended, and while it has no device', async () => {
+    await prisma.user.update({ where: { id: owner }, data: { suspendedAt: new Date() } });
+    const suspended = await mail();
+    const notDue = await mail();
+    await dueAlert(suspended.id);
+    await dueAlert(notDue.id, { dueAt: new Date(Date.now() + 2 * DAY) });
+    await deliver();
+    expect(await alertOf(suspended.id)).toMatchObject({ status: 'SKIPPED', reason: 'suspended' });
+    expect(await alertOf(notDue.id)).toMatchObject({ status: 'PENDING' });
+
+    await prisma.user.update({ where: { id: owner }, data: { suspendedAt: null } });
+    await prisma.pushDevice.deleteMany({ where: { userId: owner } });
+    const noDevice = await mail();
+    await dueAlert(noDevice.id);
+    await deliver();
+    expect(await alertOf(noDevice.id)).toMatchObject({ status: 'SKIPPED', reason: 'no_devices' });
+    expect(sendNotification).not.toHaveBeenCalled();
+  });
+
+  it('tries a busy device again, by itself', async () => {
+    failOn(PHONE, 503);
+    const { id } = await mail();
+    await dueAlert(id);
+    await expect(deliver()).rejects.toThrow('Will retry');
+    expect(await alertOf(id)).toMatchObject({
+      status: 'PENDING',
+      claimedAt: null,
+      attemptCount: 1,
+      sentDeviceIds: [await deviceId(LAPTOP)],
+    });
+
+    sendNotification.mockReset();
+    sendNotification.mockResolvedValue({ statusCode: 201, body: '', headers: {} });
+    await deliver();
+    expect(sentTo()).toEqual([PHONE]);
+    const alert = await alertOf(id);
+    expect(alert).toMatchObject({ status: 'SENT', attemptCount: 2 });
+    expect(alert?.sentDeviceIds).toHaveLength(2);
+  });
+
+  it('gives up on a device still busy at the fourth try', async () => {
+    failOn(PHONE, 503);
+    const { id } = await mail();
+    await dueAlert(id);
+    for (let run = 0; run < 3; run++) await expect(deliver()).rejects.toThrow('Will retry');
+    await deliver();
+    expect(await alertOf(id)).toMatchObject({ status: 'FAILED', reason: 'busy', attemptCount: 4 });
+    expect(sentTo()).toEqual([LAPTOP, PHONE, PHONE, PHONE, PHONE].sort());
+  });
+
+  it('fails an alert a device refused, without another try', async () => {
+    failOn(LAPTOP, 400);
+    const { id } = await mail();
+    await dueAlert(id);
+    await deliver();
+    expect(await alertOf(id)).toMatchObject({
+      status: 'FAILED',
+      reason: 'refused',
+      sentDeviceIds: [await deviceId(PHONE)],
+    });
+  });
+
+  it('counts an alert as sent when every device still there has it', async () => {
+    failOn(PHONE, 410);
+    const { id } = await mail();
+    await dueAlert(id);
+    await deliver();
+    expect(await alertOf(id)).toMatchObject({ status: 'SENT' });
+    expect(await prisma.pushDevice.count({ where: { userId: owner } })).toBe(1);
+  });
+
+  it('never sends an alert twice when two runs start at once', async () => {
+    const { id } = await mail();
+    await dueAlert(id);
+    await startMailAlertWorker();
+    const handler = queue.handlers.get('mail-alert-job')!;
+    await Promise.all([1, 2].map(() => handler([{ data: { userId: owner } }])));
+    expect(sendNotification).toHaveBeenCalledTimes(2);
+    expect(await alertOf(id)).toMatchObject({ status: 'SENT', attemptCount: 1 });
+  });
+
+  it('sends nothing while the server has no alert keys', async () => {
+    const { id } = await mail();
+    await dueAlert(id);
+    setServerKeys(false);
+    await deliver();
+    expect(sendNotification).not.toHaveBeenCalled();
+    expect(await alertOf(id)).toMatchObject({ status: 'PENDING', attemptCount: 0 });
+  });
+});
