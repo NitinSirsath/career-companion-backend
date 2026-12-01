@@ -41,7 +41,7 @@ import {
   replyOutcomes,
   replyReadContractFor,
 } from '../services/ai/replyRead';
-import { REPLY_DRAFT_CONTRACT } from '../services/ai/replyDraft';
+import { REPLY_DRAFT_CONTRACT, REPLY_IMPROVE_CONTRACT } from '../services/ai/replyDraft';
 import { geminiSchema } from '../services/ai/providers/gemini';
 
 // Verbatim copies of the prompts and hand-written Gemini schemas that lived in
@@ -250,6 +250,7 @@ const FINGERPRINTS: Record<string, string> = {
   'reply-read/v1': '05c061e1271722e8a69ad8cafb0001953798d39f876935244ab03dfd98960194',
   'reply-read/v2': 'ce8defac6002249e1aa6d5cc6111f247dd2c23e81e234e327658cb5a3f0dedc3',
   'reply-draft/v1': 'ee4f41efa4161099642fb9725dddbe0942ce001aac84fac7dd1e808ab608fa35',
+  'reply-improve/v1': '4932c1af58e2d64a7455d93edf36cf2a789b6031b85456f7d00c0e30839fab92',
 };
 const fingerprint = (contract: AIContract<unknown>) =>
   createHash('sha256')
@@ -299,6 +300,7 @@ describe('provider-neutral AI contracts', () => {
     REPLY_READ_CONTRACT,
     REPLY_READ_V2_CONTRACT,
     REPLY_DRAFT_CONTRACT,
+    REPLY_IMPROVE_CONTRACT,
   ])('keeps $version bound to one prompt and schema', (contract) => {
     expect(fingerprint(contract as AIContract<unknown>)).toBe(FINGERPRINTS[contract.version]);
   });
