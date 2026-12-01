@@ -35,6 +35,7 @@ export interface ReplyImproveInput {
   /** How to improve it. */
   how: ReplyImproveStyle;
   userName: string | null;
+}
 
 /** The longest draft taken from the AI. */
 export const DRAFT_LIMIT = 6000;
