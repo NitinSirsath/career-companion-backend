@@ -8,7 +8,7 @@ import type { PushDevice } from '@prisma/client';
 import webpush from 'web-push';
 import { prisma } from '../../db/prisma';
 import { vapidKeys } from '../../utils/config';
-import { logWarn } from '../../utils/log';
+import { logEvent, logWarn } from '../../utils/log';
 
 /** What an alert carries. The service worker shows `title` and `body` and opens `url` on a tap. */
 export interface AlertMessage {
@@ -66,32 +66,53 @@ export function pushHost(endpoint: string): string {
 
 export const devicesOf = (userId: string) => prisma.pushDevice.findMany({ where: { userId } });
 
+/** A device refused this many times in a row is removed (owner, 1 Dec 2026). */
+const MAX_REFUSALS = 3;
+
 /**
  * Sends one alert to one device and keeps the device list right: a device that took it notes
- * the time; one the push service no longer knows is removed. Never throws.
+ * the time and starts its refusals again; one the push service no longer knows, or refused three
+ * times in a row, is removed. Never throws.
  */
 export async function sendToDevice(
   device: PushDevice,
   message: AlertMessage,
   topic?: string,
 ): Promise<PushOutcome> {
-  const outcome = await sendAlert(device, message, topic);
+  // Without the server's keys nothing reaches a push service, so the device refused nothing.
+  const keys = vapidKeys();
+  if (!keys) return 'failed';
+  const outcome = await sendAlert(device, keys, message, topic);
   if (outcome === 'sent')
     await prisma.pushDevice.updateMany({
       where: { id: device.id },
-      data: { lastUsedAt: new Date() },
+      data: { lastUsedAt: new Date(), failCount: 0 },
     });
   if (outcome === 'gone') await prisma.pushDevice.deleteMany({ where: { id: device.id } });
+  if (outcome === 'failed') await countRefusal(device);
   return outcome;
+}
+
+/** A refusal keeps the device until the third in a row: one bad answer may pass. */
+async function countRefusal(device: PushDevice) {
+  await prisma.pushDevice.updateMany({
+    where: { id: device.id },
+    data: { failCount: { increment: 1 } },
+  });
+  const { count } = await prisma.pushDevice.deleteMany({
+    where: { id: device.id, failCount: { gte: MAX_REFUSALS } },
+  });
+  if (count)
+    logEvent('push_device_removed', { host: pushHost(device.endpoint), reason: 'refused' });
 }
 
 async function sendAlert(
   device: PushDevice,
+  keys: NonNullable<ReturnType<typeof vapidKeys>>,
   message: AlertMessage,
   topic?: string,
 ): Promise<PushOutcome> {
-  const keys = vapidKeys();
-  if (!keys || !isAllowedPushEndpoint(device.endpoint)) return 'failed';
+  if (!isAllowedPushEndpoint(device.endpoint)) return 'failed';
   try {
     await webpush.sendNotification(
       { endpoint: device.endpoint, keys: { p256dh: device.p256dh, auth: device.auth } },
