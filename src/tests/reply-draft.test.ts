@@ -157,7 +157,7 @@ describe('reply choices and "Write with AI" (COM-197)', () => {
       'paragraph',
     ]);
     const [[call]] = provider.generateStructured.mock.calls;
-    expect(call.contract.version).toBe('reply-draft/v1');
+    expect(call.contract.version).toBe('reply-draft/v2');
     expect(call.model.id).toBe('gemini-3.8-flash');
     expect(JSON.parse(call.input)).toMatchObject({
       choice: 'Send my free times',
@@ -167,11 +167,29 @@ describe('reply choices and "Write with AI" (COM-197)', () => {
     // Only what AI_DATA_SENT_SUMMARY and the privacy policy name. A new field needs both changed.
     expect(Object.keys(JSON.parse(call.input)).sort()).toEqual([
       'choice',
+      'files',
       'hint',
       'messages',
       'userName',
     ]);
     expect((await prisma.aIUsageDay.findFirstOrThrow({ where: { userId: owner } })).calls).toBe(1);
+  });
+
+  it('names the files on the reply, never their contents (owner, 11 Dec 2026)', async () => {
+    const provider = fakeProviderClient({
+      extraction: () => ({ draft: 'Hi Priya,\n\nMy CV is attached.\n\nBest,\nNitin' }),
+    });
+    vi.mocked(createProviderClient).mockReturnValue(provider);
+    expect((await draftFor({ files: ['Nitin CV.pdf'] })).status).toBe(200);
+    const [[call]] = provider.generateStructured.mock.calls;
+    expect(JSON.parse(call.input).files).toEqual(['Nitin CV.pdf']);
+    expect(call.contract.instructions).toContain(
+      'Say a document is attached only when files has it',
+    );
+
+    const six = ['a.pdf', 'b.pdf', 'c.pdf', 'd.pdf', 'e.pdf', 'f.pdf'];
+    expect((await draftFor({ files: six })).status).toBe(400);
+    expect(provider.generateStructured).toHaveBeenCalledTimes(1);
   });
 
   it('says why when the AI cannot write now, and when its answer is unusable', async () => {
