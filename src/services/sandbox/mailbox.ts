@@ -89,7 +89,7 @@ async function deliver(
             size: file.data.length,
             data: file.data,
           })),
-        ,
+        },
       },
     });
     return { id: created.id, threadId: created.threadId };
