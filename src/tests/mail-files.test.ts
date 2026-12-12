@@ -231,3 +231,110 @@ describe('"Your files": what the user sent before, read from Gmail', () => {
     expect(again.attachments.map((file) => file.filename)).toEqual(['Alex CV.pdf']);
     expect(((await download(again.id, '1')).body as Buffer).equals(CV)).toBe(true);
   });
+
+  it('counts a file picked twice once, and refuses one that does not fit before reading it', async () => {
+    const first = await receive();
+    const six = Buffer.alloc(6 * 1024 * 1024, 3);
+    const earlier = await reply(first.threadId, {
+      files: [{ name: 'Portfolio.pdf', data: b64(six) }],
+    });
+    const ref = { messageId: earlier.body.id, partId: '1' };
+    const second = await receive();
+    expect((await reply(second.threadId, { sentFiles: [ref, ref] })).status).toBe(200);
+    expect((await mailThread(second.threadId)).messages[1].attachments).toHaveLength(1);
+
+    const third = await receive();
+    const before = await sentCount();
+    const res = await reply(third.threadId, {
+      files: [{ name: 'CV.pdf', data: b64(Buffer.alloc(5 * 1024 * 1024, 1)) }],
+      sentFiles: [ref],
+    });
+    expect(res.status).toBe(413);
+    expect(res.body.error.code).toBe('MAIL_FILES_TOO_LARGE');
+    expect(await sentCount()).toBe(before);
+  });
+
+  it('reads a large reply only after sign-in; every other route keeps the small limit', async () => {
+    const mail = await receive();
+    const big = {
+      replyId: randomUUID(),
+      text: 'x',
+      files: [{ name: 'a.pdf', data: b64(Buffer.alloc(2 * 1024 * 1024)) }],
+    };
+    // A browser's own fetch: the server answers before the body is read, and the browser gets it.
+    const server = app.listen(0);
+    try {
+      const { port } = server.address() as { port: number };
+      const anonymous = await fetch(
+        `http://127.0.0.1:${port}/api/mailbox/threads/${mail.threadId}/replies`,
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(big),
+        },
+      );
+      expect(anonymous.status).toBe(401);
+    } finally {
+      server.close();
+    }
+    expect(await sentCount()).toBe(0);
+    const elsewhere = await request(app)
+      .post('/api/sandbox/messages')
+      .set(as)
+      .send({ from: PRIYA, subject: 'Big', body: 'x'.repeat(2 * 1024 * 1024) });
+    expect(elsewhere.status).toBe(413);
+    expect(elsewhere.body.error.code).toBe('PAYLOAD_TOO_LARGE');
+  });
+
+  it('refuses a file that is not there any more, and sends nothing', async () => {
+    const first = await receive();
+    const earlier = await reply(first.threadId, {
+      files: [{ name: 'Alex CV.pdf', data: b64(CV) }],
+    });
+    const second = await receive();
+    for (const ref of [
+      { messageId: earlier.body.id, partId: '9' },
+      { messageId: 'abc123', partId: '1' },
+    ]) {
+      const res = await reply(second.threadId, { sentFiles: [ref] });
+      expect(res.status).toBe(404);
+      expect(res.body.error.code).toBe('MAIL_FILE_GONE');
+    }
+    expect(await sentCount()).toBe(1);
+  });
+});
+
+describe('opening a file', () => {
+  it("opens the user's own PDF in a tab, and downloads any other file", async () => {
+    const mail = await receive();
+    const sent = await reply(mail.threadId, {
+      files: [
+        { name: 'Alex CV.pdf', data: b64(CV) },
+        { name: 'Cover letter.docx', data: b64(LETTER) },
+      ],
+    });
+    const opened = await download(sent.body.id, '1', '?view=1');
+    expect(opened.headers['content-type']).toBe('application/pdf');
+    expect(opened.headers['content-disposition']).toBe('inline; filename="Alex CV.pdf"');
+    expect(opened.headers['x-content-type-options']).toBe('nosniff');
+    expect((opened.body as Buffer).equals(CV)).toBe(true);
+
+    for (const [partId, query] of [
+      ['1', ''],
+      ['2', '?view=1'],
+    ]) {
+      const saved = await download(sent.body.id, partId, query);
+      expect(saved.headers['content-type']).toBe('application/octet-stream');
+      expect(saved.headers['content-disposition']).toMatch(/^attachment; filename=/);
+    }
+    expect((await download(sent.body.id, '1', '?view=yes')).status).toBe(400);
+  });
+
+  it('never opens a file from a sender in a tab', () => {
+    const pdf = { filename: 'Offer.pdf', mimeType: 'application/pdf', data: CV };
+    expect(viewableType({ ...pdf, sent: true })).toBe('application/pdf');
+    expect(viewableType({ ...pdf, sent: false })).toBeNull();
+    expect(viewableType({ ...pdf, filename: 'page.html', sent: true })).toBeNull();
+    expect(viewableType({ ...pdf, filename: 'Photo.JPG', sent: true })).toBe('image/jpeg');
+  });
+});
