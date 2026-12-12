@@ -6,7 +6,9 @@
  * YOU_DECLINED; a question back keeps the reply "Replied" until their next mail; a reply that says
  * the user no longer wants the job asks to close the application. The text is read from Gmail for
  * the call and dropped: never stored, never logged. When the AI cannot read it, the conversation
- * keeps today's "Replied" from the send time.
+ * keeps today's "Replied" from the send time. reply-read/v3 (owner, 11 Dec 2026) also gets the
+ * names of the reply's files, never their contents, so a file on the reply answers an ask for a
+ * document.
  */
 import type { RequestClosedReason } from '@prisma/client';
 import { prisma } from '../db/prisma';
@@ -14,7 +16,7 @@ import { AppError } from '../errors';
 import { logEvent, logWarn } from '../utils/log';
 import { AIAccessError } from './ai/errors';
 import {
-  REPLY_READ_V2_CONTRACT,
+  REPLY_READ_V3_CONTRACT,
   REPLY_TEXT_LIMIT,
   replyOutcomes,
   replyReadContractFor,
@@ -25,7 +27,7 @@ import { runUserCall } from './ai/userCall';
 import { noteDecline } from './applicationDecline';
 import { openRun } from './reanalysisRuns';
 import { enqueueReplyReading } from './enqueue';
-import { fetchMessageBody } from './gmailFetcher';
+import { fetchMessageWithFileNames } from './gmailFetcher';
 import { splitQuoted } from './mailText';
 import { closeNamedAsks, openAsksBefore } from './threadAsks';
 
@@ -64,7 +66,7 @@ export async function noteSentForReading(userId: string, outgoingEmailId: string
     // The version is fixed now; only "Read my reply again" moves a reply to a newer one.
     await prisma.outgoingEmail.update({
       where: { id: sent.id },
-      data: { replyReadState: 'WAITING', replyReadVersion: REPLY_READ_V2_CONTRACT.version },
+      data: { replyReadState: 'WAITING', replyReadVersion: REPLY_READ_V3_CONTRACT.version },
     });
     await enqueueReplyReading(userId, sent.id);
   } catch (err) {
@@ -101,7 +103,7 @@ export async function readReplyAgain(userId: string, key: string) {
     where: { id: sent.id },
     data: {
       replyReadState: 'WAITING',
-      replyReadVersion: REPLY_READ_V2_CONTRACT.version,
+      replyReadVersion: REPLY_READ_V3_CONTRACT.version,
       replyReadTries: 0,
     },
   });
@@ -127,8 +129,11 @@ export async function readSentReply(userId: string, outgoingEmailId: string): Pr
   }
   try {
     const version = sent.replyReadVersion ?? replyReadContractFor(null).version;
-    const reply = ownText(await fetchMessageBody(userId, sent.gmailMessageId));
-    const read = reply ? await readReply(userId, version, open, reply) : NOTHING_READ;
+    const { body, files } = await fetchMessageWithFileNames(userId, sent.gmailMessageId);
+    const reply = ownText(body);
+    const read = reply
+      ? await readReply(userId, version, open, { text: reply, files })
+      : NOTHING_READ;
     const outcomeOf = new Map(read.asks.map((entry) => [entry.id, entry.outcome]));
     const closes = open.flatMap(({ id }) => {
       const outcome = outcomeOf.get(id);
@@ -158,21 +163,26 @@ export async function readSentReply(userId: string, outgoingEmailId: string): Pr
 /** An empty reply (only quoted mail) settles nothing. */
 export const NOTHING_READ: ReplyReadV2 = { asks: [], leavesJob: false };
 
-/** One AI read of the reply with the version it was queued for, as v2 reads it. */
+/**
+ * One AI read of the reply with the version it was queued for, as v2 reads it. Only v3 takes the
+ * names of the reply's files; an older version gets exactly the input it was made for.
+ */
 export async function readReply(
   userId: string,
   version: string,
   open: Awaited<ReturnType<typeof openAsksBefore>>,
-  reply: string,
+  { text: reply, files }: { text: string; files: string[] },
 ): Promise<ReplyReadV2> {
   const contract = replyReadContractFor(version);
+  const openAsks = open.map(({ id, ask, kind, askedAt }) => ({ id, ask, kind, askedAt }));
+  const withFiles = contract.version === REPLY_READ_V3_CONTRACT.version;
   const { data } = await runUserCall({
     userId,
     purpose: 'reply-read',
     contract,
     call: (ai) =>
       ai.replies.read(
-        { openAsks: open.map(({ id, ask, kind, askedAt }) => ({ id, ask, kind, askedAt })), reply },
+        withFiles ? { openAsks, reply, files } : { openAsks, reply },
         contract.version,
       ),
   });
