@@ -8,7 +8,14 @@ import { gmail_v1 } from '../google';
 import { prisma } from '../../db/prisma';
 import { AppError } from '../../errors';
 import { deliverSentMail } from './mailbox';
-import { SENT_LABELS, fromRawMail, snippetOf, toGmailMessage } from './message';
+import {
+  FILE_INFO,
+  SENT_LABELS,
+  fileAttachmentId,
+  fromRawMail,
+  snippetOf,
+  toGmailMessage,
+} from './message';
 
 const DAY_MS = 86_400_000;
 const DEFAULT_PAGE = 100;
@@ -27,13 +34,23 @@ function offsetOf(pageToken: string | undefined): number {
   return Number(pageToken);
 }
 
-/** The app searches with `newer_than:Nd` only; any other search is refused, not ignored. */
-function newerThan(q: string | undefined): Date | undefined {
-  if (!q) return undefined;
-  const days = /^newer_than:(\d{1,4})d$/.exec(q.trim());
-  if (!days) throw gmailError(400, 'The sandbox mailbox does not know this search');
-  return new Date(Date.now() - Number(days[1]) * DAY_MS);
+/**
+ * The app searches with `newer_than:Nd` (sync) and `has:attachment` ("Your files") only; any other
+ * search is refused, not ignored.
+ */
+function searchOf(q: string | undefined): { since?: Date; hasFiles: boolean } {
+  const search: { since?: Date; hasFiles: boolean } = { hasFiles: false };
+  for (const term of (q ?? '').trim().split(/\s+/).filter(Boolean)) {
+    const days = /^newer_than:(\d{1,4})d$/.exec(term);
+    if (days) search.since = new Date(Date.now() - Number(days[1]) * DAY_MS);
+    else if (term === 'has:attachment') search.hasFiles = true;
+    else throw gmailError(400, 'The sandbox mailbox does not know this search');
+  }
+  return search;
 }
+
+/** The files of a message, without their bytes, for reading it in Gmail's shape. */
+const WITH_FILES = { files: { select: FILE_INFO, orderBy: { position: 'asc' as const } } };
 
 const ref = (message: { id: string; threadId: string }) => ({
   id: message.id,
@@ -61,7 +78,7 @@ async function listMessages(
   userId: string,
   params: gmail_v1.Params$Resource$Users$Messages$List,
 ): Promise<gmail_v1.Schema$ListMessagesResponse> {
-  const since = newerThan(params.q);
+  const { since, hasFiles } = searchOf(params.q);
   const offset = offsetOf(params.pageToken);
   const take = pageSize(params.maxResults);
   const found = await prisma.sandboxMessage.findMany({
@@ -69,6 +86,7 @@ async function listMessages(
       userId,
       labelIds: { hasEvery: params.labelIds ?? [] },
       ...(since ? { internalDate: { gt: since } } : {}),
+      ...(hasFiles ? { files: { some: {} } } : {}),
     },
     orderBy: { historyId: 'desc' },
     skip: offset,
@@ -87,10 +105,21 @@ async function getMessage(
   params: gmail_v1.Params$Resource$Users$Messages$Get,
 ): Promise<gmail_v1.Schema$Message> {
   const message = params.id
-    ? await prisma.sandboxMessage.findFirst({ where: { userId, id: params.id } })
+    ? await prisma.sandboxMessage.findFirst({
+        where: { userId, id: params.id },
+        include: WITH_FILES,
+      })
     : null;
   if (!message) throw gmailError(404, 'Requested entity was not found.');
   return toGmailMessage(message, params.format, params.metadataHeaders);
+}
+
+/** The whole mail of a send call: `raw`, or an upload (a mail with files) as Gmail takes it. */
+function rawOf(params: gmail_v1.Params$Resource$Users$Messages$Send): string | null {
+  if (params.requestBody?.raw) return params.requestBody.raw;
+  const upload: unknown = params.media?.body;
+  if (typeof upload === 'string') return Buffer.from(upload, 'utf8').toString('base64url');
+  return Buffer.isBuffer(upload) ? upload.toString('base64url') : null;
 }
 
 /**
@@ -101,7 +130,8 @@ async function sendMessage(
   userId: string,
   params: gmail_v1.Params$Resource$Users$Messages$Send,
 ): Promise<gmail_v1.Schema$Message> {
-  const { raw, threadId } = params.requestBody ?? {};
+  const threadId = params.requestBody?.threadId;
+  const raw = rawOf(params);
   const mail = raw ? fromRawMail(raw) : null;
   if (!mail || !threadId) throw gmailError(400, 'Invalid message');
   try {
@@ -112,6 +142,26 @@ async function sendMessage(
       throw gmailError(404, 'Requested entity was not found.');
     throw err;
   }
+}
+
+/** One file of a mail sent from the app. Only files the app wrote exist: received mail has none. */
+async function getFile(
+  userId: string,
+  params: gmail_v1.Params$Resource$Users$Messages$Attachments$Get,
+): Promise<gmail_v1.Schema$MessagePartBody> {
+  const messageId = params.messageId ?? '';
+  const position = Number(/-(\d{1,4})$/.exec(params.id ?? '')?.[1]);
+  const known =
+    Number.isInteger(position) && params.id === fileAttachmentId({ messageId, position });
+  const file = known
+    ? await prisma.sandboxFile.findFirst({ where: { messageId, position, message: { userId } } })
+    : null;
+  if (!file) throw gmailError(404, 'Requested entity was not found.');
+  return {
+    attachmentId: params.id,
+    size: file.size,
+    data: Buffer.from(file.data).toString('base64url'),
+  };
 }
 
 /** Every sandbox mail is one history record: it was added. Labels never change afterwards. */
@@ -186,6 +236,7 @@ async function getThread(
     ? await prisma.sandboxMessage.findMany({
         where: { userId, threadId: params.id },
         orderBy: { historyId: 'asc' },
+        include: WITH_FILES,
       })
     : [];
   if (!messages.length) throw gmailError(404, 'Requested entity was not found.');
@@ -226,10 +277,9 @@ export function sandboxGmail(userId: string): gmail_v1.Gmail {
           data: await sendMessage(userId, params),
         }),
         attachments: {
-          // Sandbox mail has no attached files yet.
-          get: async (): Promise<never> => {
-            throw gmailError(404, 'Requested entity was not found.');
-          },
+          get: async (params: gmail_v1.Params$Resource$Users$Messages$Attachments$Get) => ({
+            data: await getFile(userId, params),
+          }),
         },
       },
       threads: {
