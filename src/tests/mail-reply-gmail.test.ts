@@ -512,7 +512,6 @@ describe('sending through Gmail', () => {
     expect(handedToGmail().mail?.files).toBeUndefined();
     expect(mocks.send.mock.calls[0][1]).toMatchObject({ timeout: 15_000 });
   });
-  });
 
   it('sends a formatted reply from its structure: the server writes the text and the HTML', async () => {
     const doc = {
