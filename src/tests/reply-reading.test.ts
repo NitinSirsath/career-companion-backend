@@ -15,7 +15,7 @@ import { ConversationDetailSchema } from '../contracts';
 import { ProviderFailure } from '../services/ai/errors';
 import { createProviderClient } from '../services/ai/providers';
 import { enqueueReplyReading } from '../services/enqueue';
-import { fetchMessageBody } from '../services/gmailFetcher';
+import { fetchMessageWithFileNames } from '../services/gmailFetcher';
 import { noteSentForReading, ownText, readSentReply } from '../services/replyReading';
 import { askId } from '../services/threadAsks';
 import { configureAI } from './helpers/aiAccess';
@@ -91,7 +91,7 @@ beforeEach(async () => {
   await prisma.outgoingEmail.deleteMany({ where: { userId: owner } });
   await prisma.aIModelPause.deleteMany({ where: { userId: owner } });
   vi.mocked(enqueueReplyReading).mockReset();
-  vi.mocked(fetchMessageBody).mockResolvedValue(QUOTED);
+  vi.mocked(fetchMessageWithFileNames).mockResolvedValue({ body: QUOTED, files: [] });
 });
 afterAll(async () => {
   await prisma.user.deleteMany({ where: { email: OWNER } });
@@ -137,7 +137,7 @@ describe('a sent reply is read only when something is open (COM-180)', () => {
     const logs = vi.spyOn(console, 'log');
     expect(await readSentReply(owner, sent.id)).toBeNull();
     const [[call]] = provider.generateStructured.mock.calls;
-    expect(call.contract.version).toBe('reply-read/v2');
+    expect(call.contract.version).toBe('reply-read/v3');
     expect(JSON.parse(call.input)).toEqual({
       openAsks: [
         {
@@ -148,6 +148,7 @@ describe('a sent reply is read only when something is open (COM-180)', () => {
         },
       ],
       reply: REPLY,
+      files: [],
     });
     expect(logs.mock.calls.flat().join('\n')).not.toContain('Tuesday after 3 PM');
     logs.mockRestore();
@@ -171,7 +172,10 @@ describe('a sent reply is read only when something is open (COM-180)', () => {
     await askingMail('t-later');
     const sent = await sentReply('t-later');
     await noteSentForReading(owner, sent.id);
-    vi.mocked(fetchMessageBody).mockResolvedValue('I will send my times tomorrow.');
+    vi.mocked(fetchMessageWithFileNames).mockResolvedValue({
+      body: 'I will send my times tomorrow.',
+      files: [],
+    });
     reads([]);
     await readSentReply(owner, sent.id);
     expect((await conversation('t-later')).request).toMatchObject({
@@ -234,6 +238,34 @@ describe('a sent reply is read only when something is open (COM-180)', () => {
       state: 'DONE',
       closedReason: 'YOUR_REPLY',
     });
+  });
+
+  it("gives reply-read/v3 the names of the reply's files, and an older version none (owner, 11 Dec 2026)", async () => {
+    const ask = await askingMail('t-files');
+    const sent = await sentReply('t-files');
+    await noteSentForReading(owner, sent.id);
+    vi.mocked(fetchMessageWithFileNames).mockResolvedValue({
+      body: QUOTED,
+      files: ['Nitin CV.pdf'],
+    });
+    const provider = reads([askId(ask.id)]);
+    await readSentReply(owner, sent.id);
+    const [[call]] = provider.generateStructured.mock.calls;
+    expect(call.contract.version).toBe('reply-read/v3');
+    expect(JSON.parse(call.input).files).toEqual(['Nitin CV.pdf']);
+    expect((await conversation('t-files')).request).toMatchObject({ closedReason: 'YOUR_REPLY' });
+
+    await askingMail('t-files-v2');
+    const older = await sentReply('t-files-v2');
+    await prisma.outgoingEmail.update({
+      where: { id: older.id },
+      data: { replyReadState: 'WAITING', replyReadVersion: 'reply-read/v2' },
+    });
+    const v2 = reads([]);
+    await readSentReply(owner, older.id);
+    const [[v2Call]] = v2.generateStructured.mock.calls;
+    expect(v2Call.contract.version).toBe('reply-read/v2');
+    expect(Object.keys(JSON.parse(v2Call.input)).sort()).toEqual(['openAsks', 'reply']);
   });
 
   it('reads nothing when something else closed the ask meanwhile', async () => {
