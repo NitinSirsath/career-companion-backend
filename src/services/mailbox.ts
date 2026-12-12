@@ -297,7 +297,7 @@ const textOf = (part: gmail_v1.Schema$MessagePart, mimeType: string) =>
   !part.filename && part.mimeType === mimeType && part.body?.data ? decode(part.body.data) : null;
 
 /** Walks a message's parts: the first plain text, the first HTML, and every attached file. */
-function readParts(
+export function readParts(
   part: gmail_v1.Schema$MessagePart | undefined,
   found: Parts = { text: null, html: null, attachments: [] },
 ): Parts {
