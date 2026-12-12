@@ -338,3 +338,11 @@ describe('opening a file', () => {
     expect(viewableType({ ...pdf, filename: 'Photo.JPG', sent: true })).toBe('image/jpeg');
   });
 });
+
+describe('file names', () => {
+  it('keep one line without a folder, quotes or control characters, and keep their ending', () => {
+    expect(cleanFileName('C:\\Users\\alex\\CV.pdf')).toBe('CV.pdf');
+    expect(cleanFileName('/home/alex/"my"\r\nCV.pdf')).toBe('my CV.pdf');
+    expect(cleanFileName(`${'x'.repeat(300)}.pdf`)).toMatch(/^x{196}\.pdf$/);
+  });
+});
