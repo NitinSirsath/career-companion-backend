@@ -10,10 +10,14 @@
  * - The text goes to Gmail and is not stored or logged. Only the IDs and the time are kept.
  * - A reply written in the rich text editor arrives as its structure, never as HTML. The server
  *   writes the mail's plain text and HTML from it (owner, 25 Oct 2026).
+ * - A reply may carry files (owner, 11 Dec 2026): from the user's device, or files the user sent
+ *   before, read again from Gmail (`mailFiles.ts`). They go into the mail and are not kept.
  */
 import { randomBytes } from 'crypto';
 import { Prisma } from '@prisma/client';
+import { gmail_v1 } from './google';
 import {
+  MAIL_FILES_SIZE_LIMIT,
   MAIL_REPLY_TEXT_LIMIT,
   type SendMailReplyRequest,
   type SendMailReplyResponse,
@@ -25,6 +29,7 @@ import { logError, logEvent, logWarn } from '../utils/log';
 import { googleStatus, withGmail } from './gmailClient';
 import { maySend } from './gmailConnection';
 import { gmailCallOptions } from './googleTransport';
+import { assertFilesFit, filesSize, sentFiles, uploadedFiles, type MailFile } from './mailFiles';
 import { escapeHtml } from './mailHtml';
 import { ReplyTarget, mailboxAddress, readGmail, replyTarget } from './mailbox';
 import { replyHtml, replyText, safeDoc } from './replyFormat';
@@ -34,9 +39,18 @@ import { noteSentForReading } from './replyReading';
 const READ_BUDGET_MS = 20_000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const SEND_BUDGET_MS = 30_000;
+/** A mail with files takes longer to hand over. */
+const FILES_SEND_BUDGET_MS = 60_000;
 /** The answered mail is quoted below the reply; a very long one is cut. */
 const QUOTE_LIMIT = 20_000;
 const LINE = '\r\n';
+
+const noRecipient = () =>
+  new AppError(
+    409,
+    'MAIL_REPLY_NO_RECIPIENT',
+    'There is no mail from someone else in this conversation to reply to.',
+  );
 
 const unconfirmed = () =>
   new AppError(
@@ -137,6 +151,47 @@ const mailPart = (type: string, text: string) => [
     .match(/.{1,76}/g) ?? []),
 ];
 
+/**
+ * A file name parameter of a part's header. A short ASCII name is quoted; any other is written
+ * as UTF-8 in pieces (RFC 2231), so no header line grows too long.
+ */
+function fileNameParams(param: string, filename: string): string {
+  if (isAscii(filename) && !/["\\]/.test(filename) && filename.length <= 60)
+    return `${param}="${filename}"`;
+  const encoded = encodeURIComponent(filename).replace(
+    /['()*!]/g,
+    (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`,
+  );
+  const pieces = encoded.match(/(?:%[0-9A-F]{2}|[^%]){1,60}/g) ?? [];
+  return pieces
+    .map((piece, index) => `${param}*${index}*=${index === 0 ? "UTF-8''" : ''}${piece}`)
+    .join(`;${LINE} `);
+}
+
+/** One attached file: its type and name, then its bytes as base64 lines. */
+const filePart = (file: MailFile) => [
+  `Content-Type: ${file.mimeType};${LINE} ${fileNameParams('name', file.filename)}`,
+  `Content-Disposition: attachment;${LINE} ${fileNameParams('filename', file.filename)}`,
+  'Content-Transfer-Encoding: base64',
+  '',
+  ...(file.data.toString('base64').match(/.{1,76}/g) ?? []),
+];
+
+/** The body followed by the files (`multipart/mixed`); the body alone when there are none. */
+function withFiles(body: string[], files: MailFile[]): string[] {
+  if (!files.length) return body;
+  const boundary = `northlist-${randomBytes(12).toString('hex')}`;
+  return [
+    'Content-Type: multipart/mixed;',
+    ` boundary="${boundary}"`,
+    '',
+    `--${boundary}`,
+    ...body,
+    ...files.flatMap((file) => [`--${boundary}`, ...filePart(file)]),
+    `--${boundary}--`,
+  ];
+}
+
 /** The body: plain text alone, or plain text and HTML for a formatted reply. */
 function mailBody(text: string, answered: ReplyTarget, html: string | null): string[] {
   const plain = mailPart('text/plain', replyBody(text, answered));
@@ -156,13 +211,14 @@ function mailBody(text: string, answered: ReplyTarget, html: string | null): str
 
 /**
  * The reply as one mail (RFC 5322), the form Gmail's send call takes: plain text, and with `html`
- * also an HTML part. `toAll` puts the other people of the answered mail in Cc.
+ * also an HTML part, followed by the files. `toAll` puts the other people of the answered mail in
+ * Cc.
  */
 export function buildReplyMail(
   text: string,
   answered: ReplyTarget,
   toAll = false,
-  html: string | null = null,
+  { html = null, files = [] }: { html?: string | null; files?: MailFile[] } = {},
 ): string | null {
   const to = recipientHeader(answered.to);
   if (!to) return null;
@@ -177,7 +233,7 @@ export function buildReplyMail(
     `Subject: ${encodeHeaderText(replySubject(answered.subject))}`,
     ...(messageId ? [`In-Reply-To: ${messageId}`, `References: ${references}`] : []),
     'MIME-Version: 1.0',
-    ...mailBody(text, answered, html),
+    ...withFiles(mailBody(text, answered, html), files),
   ].join(LINE);
 }
 
@@ -276,17 +332,39 @@ async function assertUnderReplyLimit(userId: string, replyId: string): Promise<v
   );
 }
 
+/**
+ * The send call's request. A mail with files goes up as an upload: Gmail takes up to 35 MB that
+ * way, and only a few MB as `raw`.
+ */
+const sendRequest = (
+  threadId: string,
+  mail: string,
+  hasFiles: boolean,
+): gmail_v1.Params$Resource$Users$Messages$Send =>
+  hasFiles
+    ? { userId: 'me', requestBody: { threadId }, media: { mimeType: 'message/rfc822', body: mail } }
+    : {
+        userId: 'me',
+        requestBody: { raw: Buffer.from(mail, 'utf8').toString('base64url'), threadId },
+      };
+
 /** Sends the mail. Any failure without a clear "no" from Gmail may still have sent it. */
-async function sendThroughGmail(userId: string, threadId: string, raw: string): Promise<string> {
-  const signal = AbortSignal.timeout(SEND_BUDGET_MS);
+async function sendThroughGmail(
+  userId: string,
+  threadId: string,
+  mail: string,
+  hasFiles: boolean,
+): Promise<string> {
+  const budget = hasFiles ? FILES_SEND_BUDGET_MS : SEND_BUDGET_MS;
+  const signal = AbortSignal.timeout(budget);
+  // Files take longer to go up: the call itself gets the whole budget, not one Gmail call's.
+  const options = hasFiles
+    ? { ...gmailCallOptions(signal), timeout: budget }
+    : gmailCallOptions(signal);
   try {
     const sent = await withGmail(
       userId,
-      (gmail) =>
-        gmail.users.messages.send(
-          { userId: 'me', requestBody: { raw, threadId } },
-          gmailCallOptions(signal),
-        ),
+      (gmail) => gmail.users.messages.send(sendRequest(threadId, mail, hasFiles), options),
       { signal },
     );
     if (!sent.data.id) throw unconfirmed();
@@ -359,12 +437,15 @@ export async function sendMailReply(
   request: SendMailReplyRequest,
 ): Promise<SendMailReplyResponse> {
   const reply = replyContent(request);
+  const uploads = uploadedFiles(request.files);
+  assertFilesFit(uploads.length + (request.sentFiles?.length ?? 0), filesSize(uploads));
   await assertMaySend(userId);
   await assertUnderReplyLimit(userId, request.replyId);
   const earlier = await claimReply(userId, threadId, request.replyId);
   if (earlier) return earlier;
 
-  let raw: string;
+  let mail: string;
+  let files: MailFile[];
   try {
     const thread = await readGmail(userId, READ_BUDGET_MS, async (gmail, signal) => {
       const found = await gmail.users.threads.get(
@@ -374,15 +455,16 @@ export async function sendMailReply(
       return found.data;
     });
     const answered = replyTarget(thread, await mailboxAddress(userId));
-    const mail =
-      answered && buildReplyMail(reply.text, answered, request.toAll === true, reply.html);
-    if (!mail)
-      throw new AppError(
-        409,
-        'MAIL_REPLY_NO_RECIPIENT',
-        'There is no mail from someone else in this conversation to reply to.',
-      );
-    raw = Buffer.from(mail, 'utf8').toString('base64url');
+    if (!answered) throw noRecipient();
+    const room = MAIL_FILES_SIZE_LIMIT - filesSize(uploads);
+    files = [...uploads, ...(await sentFiles(userId, request.sentFiles, room))];
+    assertFilesFit(files.length, filesSize(files));
+    const built = buildReplyMail(reply.text, answered, request.toAll === true, {
+      html: reply.html,
+      files,
+    });
+    if (!built) throw noRecipient();
+    mail = built;
   } catch (err) {
     // Nothing was sent yet, whatever went wrong.
     await releaseReply(userId, request.replyId);
@@ -391,7 +473,7 @@ export async function sendMailReply(
 
   let messageId: string;
   try {
-    messageId = await sendThroughGmail(userId, threadId, raw);
+    messageId = await sendThroughGmail(userId, threadId, mail, files.length > 0);
   } catch (err) {
     const notSent = err instanceof AppError && err.code !== 'MAIL_REPLY_UNCONFIRMED';
     if (notSent) await releaseReply(userId, request.replyId);
@@ -403,6 +485,6 @@ export async function sendMailReply(
   }
 
   const sentAt = await recordSent(userId, request.replyId, threadId, messageId);
-  logEvent('mail_reply_sent', { userId });
+  logEvent('mail_reply_sent', { userId, files: files.length });
   return { id: messageId, threadId, sentAt: sentAt.toISOString() };
 }
