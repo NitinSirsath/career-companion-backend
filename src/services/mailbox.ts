@@ -74,7 +74,7 @@ export async function readGmail<T>(
 export const header = (message: gmail_v1.Schema$Message, name: string) =>
   message.payload?.headers?.find((h) => h.name?.toLowerCase() === name)?.value ?? null;
 
-function messageDate(message: gmail_v1.Schema$Message) {
+export function messageDate(message: gmail_v1.Schema$Message) {
   const date = message.internalDate ? new Date(Number(message.internalDate)) : null;
   return date && !isNaN(date.getTime()) ? date.toISOString() : null;
 }
@@ -340,6 +340,14 @@ function findPart(
   return undefined;
 }
 
+/** One attached file, as Gmail holds it. `sent`: the user sent the mail it is on. */
+export interface MailFileData {
+  filename: string;
+  mimeType: string;
+  sent: boolean;
+  data: Buffer;
+}
+
 /**
  * One attached file. The part is looked up in the message again, so the file name comes from
  * Gmail and never from the request.
@@ -348,7 +356,9 @@ export async function readMailAttachment(
   userId: string,
   messageId: string,
   partId: string,
-): Promise<{ filename: string; data: Buffer }> {
+  /** The largest file to download, in bytes: a larger one is 413 before it is read. */
+  limit = ATTACHMENT_LIMIT,
+): Promise<MailFileData> {
   const found = await readGmail(userId, ATTACHMENT_BUDGET_MS, async (gmail, signal) => {
     const message = await gmail.users.messages.get(
       { userId: 'me', id: messageId, format: 'full' },
@@ -356,12 +366,17 @@ export async function readMailAttachment(
     );
     const part = findPart(message.data.payload, partId);
     if (!part?.filename || !part.body?.attachmentId) return null;
-    if ((part.body.size ?? 0) > ATTACHMENT_LIMIT) return { filename: part.filename, data: null };
+    const file = {
+      filename: part.filename,
+      mimeType: part.mimeType ?? 'application/octet-stream',
+      sent: !!message.data.labelIds?.includes('SENT'),
+    };
+    if ((part.body.size ?? 0) > Math.min(limit, ATTACHMENT_LIMIT)) return { ...file, data: null };
     const attachment = await gmail.users.messages.attachments.get(
       { userId: 'me', messageId, id: part.body.attachmentId },
       { ...gmailCallOptions(signal), timeout: ATTACHMENT_BUDGET_MS },
     );
-    return { filename: part.filename, data: attachment.data.data ?? null };
+    return { ...file, data: attachment.data.data ?? null };
   });
   if (!found) throw new AppError(404, 'NOT_FOUND', 'Attachment not found.');
   if (!found.data)
@@ -370,5 +385,5 @@ export async function readMailAttachment(
       'ATTACHMENT_TOO_LARGE',
       'This attachment is too large to download here. Open the email in Gmail.',
     );
-  return { filename: found.filename, data: Buffer.from(found.data, 'base64url') };
+  return { ...found, data: Buffer.from(found.data, 'base64url') ;
 }
