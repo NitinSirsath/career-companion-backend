@@ -1,7 +1,9 @@
+import { mailAddressOf } from '../contracts';
 import { gmail_v1 } from './google';
 import { gmailCallOptions } from './googleTransport';
 import { withGmail } from './gmailClient';
-import { header } from './mailbox';
+import { header, readParts } from './mailbox';
+import { htmlToText } from './mailHtml';
 
 function extractTextFromParts(parts: gmail_v1.Schema$MessagePart[]): string {
   let htmlText = '';
@@ -52,6 +54,21 @@ function extractBody(message: gmail_v1.Schema$Message): string {
 }
 
 /**
+ * Indeed's "application submitted" mail names the employer only in its HTML part. Its plain-text
+ * part has just the job title, so the AI took words of the title for the company, and the mail was
+ * never linked to its application (owner, 10 Dec 2026). Only this sender: other mails read as before.
+ */
+const INDEED_APPLY = 'indeedapply@indeed.com';
+
+/** The words of an Indeed application mail's HTML part; empty for every other mail. */
+function indeedApplyWords(message: gmail_v1.Schema$Message): string {
+  if (mailAddressOf(header(message, 'from') ?? '') !== INDEED_APPLY) return '';
+  const { html } = readParts(message.payload);
+  // Indeed pads a hidden preview line with about 100 `&zwnj;`, which htmlToText keeps as text.
+  return html ? htmlToText(html.replace(/&zwnj;/gi, '')) : '';
+}
+
+/**
  * True for a mail sent as a mailing: it carries a `List-Unsubscribe` header, which a mail one
  * person writes to another never has.
  */
@@ -98,7 +115,7 @@ export async function fetchMessageBody(
         { userId: 'me', id: gmailMessageId, format: 'full' },
         gmailCallOptions(options.signal),
       );
-      return extractBody(data).slice(0, BODY_READ_LIMIT);
+      return (indeedApplyWords(data) || extractBody(data)).slice(0, BODY_READ_LIMIT);
     },
     options,
   );
