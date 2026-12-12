@@ -385,5 +385,5 @@ export async function readMailAttachment(
       'ATTACHMENT_TOO_LARGE',
       'This attachment is too large to download here. Open the email in Gmail.',
     );
-  return { ...found, data: Buffer.from(found.data, 'base64url') ;
+  return { ...found, data: Buffer.from(found.data, 'base64url') };
 }
