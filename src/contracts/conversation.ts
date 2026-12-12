@@ -326,6 +326,13 @@ export type ReplyImproveStyle = (typeof REPLY_IMPROVE_STYLES)[number];
 export const REPLY_IMPROVE_TEXT_LIMIT = 6000;
 
 /**
+ * At most this many files on one reply, and the longest file name (owner, 11 Dec 2026). Here
+ * because a draft request names the files too; the reply's own file rules are in `mailbox.ts`.
+ */
+export const MAIL_FILE_COUNT_LIMIT = 5;
+export const MAIL_FILE_NAME_LIMIT = 200;
+
+/**
  * Asks the AI for a reply draft (owner, 24 Oct 2026): from a reply choice, a one-line hint, or
  * neither. Or, with `improve` and `text` (owner, 1 Dec 2026), the reply the user wrote, rewritten:
  * then no choice and no hint. One call toward the daily limit. 409 AI_ACCESS_UNAVAILABLE when the
@@ -338,6 +345,14 @@ export const ReplyDraftRequestSchema = z
     hint: z.string().trim().min(1).max(200).optional(),
     improve: z.enum(REPLY_IMPROVE_STYLES).optional(),
     text: z.string().trim().min(1).max(REPLY_IMPROVE_TEXT_LIMIT).optional(),
+    /**
+     * The names of the files on the reply, so a draft says a file is attached only when one is.
+     * Names only: a file's contents never go to the AI.
+     */
+    files: z
+      .array(z.string().trim().min(1).max(MAIL_FILE_NAME_LIMIT))
+      .max(MAIL_FILE_COUNT_LIMIT)
+      .optional(),
   })
   .refine((body) => !body.improve === !body.text, {
     message: 'improve and text go together',
