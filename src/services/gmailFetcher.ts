@@ -103,11 +103,14 @@ export async function fetchMessageMetadata(
  */
 export const BODY_READ_LIMIT = 200_000;
 
-export async function fetchMessageBody(
+const bodyOf = (message: gmail_v1.Schema$Message) =>
+  (indeedApplyWords(message) || extractBody(message)).slice(0, BODY_READ_LIMIT);
+
+async function fetchFullMessage(
   userId: string,
   gmailMessageId: string,
-  options: { signal?: AbortSignal } = {},
-): Promise<string> {
+  options: { signal?: AbortSignal },
+): Promise<gmail_v1.Schema$Message> {
   return withGmail(
     userId,
     async (gmail) => {
@@ -115,8 +118,28 @@ export async function fetchMessageBody(
         { userId: 'me', id: gmailMessageId, format: 'full' },
         gmailCallOptions(options.signal),
       );
-      return (indeedApplyWords(data) || extractBody(data)).slice(0, BODY_READ_LIMIT);
+      return data;
     },
     options,
   );
+}
+
+export async function fetchMessageBody(
+  userId: string,
+  gmailMessageId: string,
+  options: { signal?: AbortSignal } = {},
+): Promise<string> {
+  return bodyOf(await fetchFullMessage(userId, gmailMessageId, options));
+}
+
+/** A message's text, as `fetchMessageBody` reads it, and the names of its files. */
+export async function fetchMessageWithFileNames(
+  userId: string,
+  gmailMessageId: string,
+): Promise<{ body: string; files: string[] }> {
+  const message = await fetchFullMessage(userId, gmailMessageId, {});
+  return {
+    body: bodyOf(message),
+    files: readParts(message.payload).attachments.map((file) => file.filename),
+  };
 }
