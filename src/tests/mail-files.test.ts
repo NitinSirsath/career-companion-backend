@@ -124,3 +124,110 @@ describe('files from the device', () => {
     expect((file.body as Buffer).equals(CV)).toBe(true);
     expect(google.built).not.toHaveBeenCalled();
   });
+
+  it('takes a reply of almost 10 MB of files in one request', async () => {
+    const mail = await receive();
+    const big = Buffer.alloc(9 * 1024 * 1024, 7);
+    const res = await reply(mail.threadId, { files: [{ name: 'Portfolio.pdf', data: b64(big) }] });
+    expect(res.status).toBe(200);
+    expect((await mailThread(mail.threadId)).messages[1].attachments[0].size).toBe(big.length);
+  });
+
+  it('refuses another type, more than five files and more than 10 MB, before anything is sent', async () => {
+    const mail = await receive();
+    const refused = [
+      [{ files: [{ name: 'setup.exe', data: b64(CV) }] }, 400, 'MAIL_FILE_NOT_ALLOWED'],
+      [{ files: [{ name: 'page.html', data: b64(CV) }] }, 400, 'MAIL_FILE_NOT_ALLOWED'],
+      [{ files: [{ name: 'no-ending', data: b64(CV) }] }, 400, 'MAIL_FILE_NOT_ALLOWED'],
+      [
+        { files: Array.from({ length: 6 }, (_, i) => ({ name: `${i}.pdf`, data: b64(CV) })) },
+        400,
+        undefined,
+      ],
+      [
+        {
+          files: [{ name: 'CV.pdf', data: b64(CV) }],
+          sentFiles: Array.from({ length: 5 }, () => ({ messageId: mail.id, partId: '1' })),
+        },
+        400,
+        'MAIL_FILES_TOO_MANY',
+      ],
+      [
+        {
+          files: [
+            { name: 'a.pdf', data: b64(Buffer.alloc(6 * 1024 * 1024)) },
+            { name: 'b.pdf', data: b64(Buffer.alloc(4.5 * 1024 * 1024)) },
+          ],
+        },
+        413,
+        'MAIL_FILES_TOO_LARGE',
+      ],
+      // Far over: the request itself is refused before it is read.
+      [{ files: [{ name: 'a.pdf', data: b64(Buffer.alloc(12 * 1024 * 1024)) }] }, 413, undefined],
+      [{ files: [{ name: 'CV.pdf', data: 'not base64!' }] }, 400, undefined],
+    ] as const;
+    for (const [body, status, code] of refused) {
+      const res = await reply(mail.threadId, body);
+      expect(res.status).toBe(status);
+      if (code) expect(res.body.error.code).toBe(code);
+    }
+    expect(await sentCount()).toBe(0);
+    expect(await prisma.mailReply.count({ where: { userId: owner } })).toBe(0);
+  });
+
+  it('keeps file names and contents out of every log line and table but the mailbox', async () => {
+    const logs = vi.spyOn(console, 'log');
+    const mail = await receive();
+    await reply(mail.threadId, { files: [{ name: 'FILESENTINEL CV.pdf', data: b64(CV) }] });
+    expect(logs.mock.calls.flat().join('\n')).not.toContain('FILESENTINEL');
+    logs.mockRestore();
+    const claim = await prisma.mailReply.findFirstOrThrow({ where: { userId: owner } });
+    expect(JSON.stringify(claim)).not.toContain('FILESENTINEL');
+  });
+});
+
+describe('"Your files": what the user sent before, read from Gmail', () => {
+  it('lists the documents on sent mail, newest first, one per name, and no pictures', async () => {
+    const first = await receive();
+    await reply(first.threadId, {
+      files: [
+        { name: 'Alex CV.pdf', data: b64(Buffer.from('old CV')) },
+        { name: 'logo.png', data: b64(Buffer.from('png')) },
+      ],
+    });
+    const second = await receive();
+    const newer = await reply(second.threadId, {
+      files: [
+        { name: 'alex cv.PDF', data: b64(CV) },
+        { name: 'Cover letter.docx', data: b64(LETTER) },
+      ],
+    });
+    const files = await sentFiles();
+    expect(files.map((file) => [file.filename, file.messageId, file.partId])).toEqual([
+      ['alex cv.PDF', newer.body.id, '1'],
+      ['Cover letter.docx', newer.body.id, '2'],
+    ]);
+    expect(files[0]).toMatchObject({ mimeType: 'application/pdf', size: CV.length });
+    expect(files[0].sentAt).not.toBeNull();
+  });
+
+  it('is empty when nothing with a file was sent', async () => {
+    const mail = await receive();
+    await reply(mail.threadId, {});
+    expect(await sentFiles()).toEqual([]);
+  });
+
+  it('attaches a file sent before again, read from that sent mail', async () => {
+    const first = await receive();
+    const earlier = await reply(first.threadId, {
+      files: [{ name: 'Alex CV.pdf', data: b64(CV) }],
+    });
+    const second = await receive();
+    const res = await reply(second.threadId, {
+      sentFiles: [{ messageId: earlier.body.id, partId: '1' }],
+    });
+    expect(res.status).toBe(200);
+    const again = (await mailThread(second.threadId)).messages[1];
+    expect(again.attachments.map((file) => file.filename)).toEqual(['Alex CV.pdf']);
+    expect(((await download(again.id, '1')).body as Buffer).equals(CV)).toBe(true);
+  });
