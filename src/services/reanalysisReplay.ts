@@ -462,7 +462,7 @@ async function readReplyAgainInReplay(userId: string, body: string, open: OpenAs
     };
   const version = REPLY_READ_V2_CONTRACT.version;
   const text = ownText(body);
-  const read = text ? await readReply(userId, version, open, text) : NOTHING_READ;
+  const read = text ? await readReply(userId, version, open, { text, files: [] }) : NOTHING_READ;
   const outcomeOf = new Map(read.asks.map((entry) => [entry.id, entry.outcome]));
   const closes = open.flatMap((ask) => {
     const outcome = outcomeOf.get(ask.id);

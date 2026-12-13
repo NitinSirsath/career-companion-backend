@@ -103,6 +103,7 @@ export async function writeReplyDraft(
                 choice: request.choice ?? null,
                 hint: request.hint ?? null,
                 userName,
+                files: request.files ?? [],
               }),
           });
     const { text, doc } = formatDraft(data.draft);

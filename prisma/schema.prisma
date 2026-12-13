@@ -347,11 +347,30 @@ model SandboxMessage {
   html         String?
   internalDate DateTime
 
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user  User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// Files on a mail sent from the app, in their order in the mail.
+  files SandboxFile[]
 
   @@unique([userId, historyId])
   @@index([userId, threadId])
   @@map("sandbox_messages")
+}
+
+/// A file on a sandbox mail sent from the app (owner, 11 Dec 2026). Dev mode only, as all sandbox mail.
+model SandboxFile {
+  messageId String
+  /// Place among the mail's files, from 0.
+  position  Int
+  filename  String
+  mimeType  String
+  /// Bytes, kept apart from `data` so the mail can be read without the file.
+  size      Int
+  data      Bytes
+
+  message SandboxMessage @relation(fields: [messageId], references: [id], onDelete: Cascade)
+
+  @@id([messageId, position])
+  @@map("sandbox_files")
 }
 
 enum MatchConfirmationSource {

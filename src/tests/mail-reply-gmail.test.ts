@@ -330,12 +330,9 @@ describe('the mail the app builds', () => {
   });
 
   it('is a plain-text and an HTML part for a formatted reply, and the sandbox reads both back', () => {
-    const mail = buildReplyMail(
-      'Thursday works.',
-      target,
-      false,
-      '<p><strong>Thursday</strong> works.</p>',
-    )!;
+    const mail = buildReplyMail('Thursday works.', target, false, {
+      html: '<p><strong>Thursday</strong> works.</p>',
+    })!;
     const head = mail.split('\r\n\r\n')[0].split('\r\n');
     expect(head.slice(4)).toEqual([
       'MIME-Version: 1.0',
@@ -353,6 +350,36 @@ describe('the mail the app builds', () => {
         '<blockquote class="gmail_quote" style="margin:0px 0px 0px 0.8ex;border-left:1px solid rgb(204,204,204);padding-left:1ex">' +
         'Please send dates.</blockquote></div>',
     );
+  });
+
+  it('puts the files after the text, names outside ASCII in pieces, and the sandbox reads them back', () => {
+    const pdf = Buffer.from('%PDF-1.7 made-up CV '.repeat(40));
+    const name = 'Résumé – Alex Morgan, Senior Product Designer (2026 edition, final).pdf';
+    const mail = buildReplyMail('My CV is attached.', target, false, {
+      files: [
+        { filename: 'Alex CV.pdf', mimeType: 'application/pdf', data: pdf },
+        { filename: name, mimeType: 'application/pdf', data: Buffer.from('second') },
+      ],
+    })!;
+    const head = mail.split('\r\n\r\n')[0].split('\r\n');
+    expect(head.slice(4)).toEqual([
+      'MIME-Version: 1.0',
+      'Content-Type: multipart/mixed;',
+      expect.stringMatching(/^ boundary="northlist-[0-9a-f]{24}"$/),
+    ]);
+    expect(mail).toContain('Content-Disposition: attachment;\r\n filename="Alex CV.pdf"');
+    expect(mail).toContain("filename*0*=UTF-8''R%C3%A9sum%C3%A9");
+    expect(/^[\x20-\x7e\r\n]*$/.test(mail)).toBe(true);
+    expect(mail.split('\r\n').every((line) => line.length <= 200)).toBe(true);
+    const back = fromRawMail(b64(mail))!;
+    expect(back.body.startsWith('My CV is attached.\n\nOn ')).toBe(true);
+    expect(back.files?.map((file) => [file.filename, file.mimeType])).toEqual([
+      ['Alex CV.pdf', 'application/pdf'],
+      [name, 'application/pdf'],
+    ]);
+    expect(back.files?.[0].data.equals(pdf)).toBe(true);
+    // Without files the mail is exactly as before.
+    expect(buildReplyMail('Ok', target, false, { files: [] })).toBe(buildReplyMail('Ok', target));
   });
 
   it('sends without a quote when the answered mail has no text, and not at all without an address', () => {
@@ -458,6 +485,32 @@ describe('sending through Gmail', () => {
     expect(handed.mail?.body.startsWith(`${TEXT}\n\nOn `)).toBe(true);
     // No hidden retry by Google's client either.
     expect(mocks.send.mock.calls[0][1]).toMatchObject({ retryConfig: { retry: 0 } });
+  });
+
+  it('hands a mail with files to Gmail as an upload, and one without as raw (owner, 11 Dec 2026)', async () => {
+    const data = Buffer.from('%PDF-1.7 made-up CV').toString('base64');
+    expect(
+      (await reply(randomUUID(), TEXT, { files: [{ name: 'Alex CV.pdf', data }] })).status,
+    ).toBe(200);
+    const [[params, options]] = mocks.send.mock.calls as [
+      [
+        {
+          requestBody: { raw?: string; threadId: string };
+          media: { mimeType: string; body: string };
+        },
+        object,
+      ],
+    ];
+    expect(params.requestBody).toEqual({ threadId: THREAD });
+    expect(params.media.mimeType).toBe('message/rfc822');
+    expect(fromRawMail(b64(params.media.body))?.files?.[0].filename).toBe('Alex CV.pdf');
+    // Files take longer to go up: the call gets the whole minute, not one Gmail call's 15 seconds.
+    expect(options).toMatchObject({ retryConfig: { retry: 0 }, timeout: 60_000 });
+
+    mocks.send.mockClear();
+    expect((await reply()).status).toBe(200);
+    expect(handedToGmail().mail?.files).toBeUndefined();
+    expect(mocks.send.mock.calls[0][1]).toMatchObject({ timeout: 15_000 });
   });
 
   it('sends a formatted reply from its structure: the server writes the text and the HTML', async () => {

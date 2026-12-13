@@ -25,6 +25,7 @@ import { requestContext } from './middleware/requestContext';
 import { securityHeaders } from './middleware/securityHeaders';
 import { clientAddressCheck } from './middleware/clientAddressCheck';
 import { apiLimit, signInLimit } from './middleware/rateLimits';
+import { parsesOwnBody } from './routes/mailbox';
 
 dotenv.config();
 validateProductionConfig();
@@ -52,7 +53,10 @@ app.use('/mcp', createMcpRouter());
 app.use(healthRouter);
 
 app.use(cors({ credentials: true, origin: frontendUrl() }));
-app.use(express.json());
+// A reply may carry files as base64: its route reads its own larger body in the mailbox router,
+// only after sign-in and the request limits. Every other route keeps the default limit.
+const jsonBody = express.json();
+app.use((req, res, next) => (parsesOwnBody(req) ? next() : jsonBody(req, res, next)));
 // cookie-parser with a secret enables signed cookies used for OAuth state (CSRF protection).
 app.use(cookieParser(cookieSecret()));
 

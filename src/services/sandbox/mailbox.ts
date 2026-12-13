@@ -25,7 +25,7 @@ import { prisma } from '../../db/prisma';
 import { AppError } from '../../errors';
 import { lockUser, LOCK_NAMESPACE } from '../../utils/advisoryLock';
 import { sandboxMailResults, sentByUser } from './appResult';
-import { RECEIVED_LABELS, SENT_LABELS, snippetOf, type RawMail } from './message';
+import { RECEIVED_LABELS, SENT_LABELS, snippetOf, type RawFile, type RawMail } from './message';
 
 const PAGE_SIZE = 25;
 const SENDER_LIST_SIZE = 50;
@@ -48,6 +48,8 @@ interface NewMessage {
   body: string;
   /** The HTML part of a formatted reply sent from the app; null for a plain-text mail. */
   html?: string | null;
+  /** Files on a mail sent from the app. */
+  files?: RawFile[];
 }
 
 async function userAddress(userId: string): Promise<string> {
@@ -59,7 +61,10 @@ async function userAddress(userId: string): Promise<string> {
 }
 
 /** Stores one message as the newest of the mailbox. A message with no thread starts one. */
-async function deliver(userId: string, message: NewMessage): Promise<SandboxSentResponse> {
+async function deliver(
+  userId: string,
+  { files = [], ...message }: NewMessage,
+): Promise<SandboxSentResponse> {
   const id = randomBytes(8).toString('hex');
   return prisma.$transaction(async (tx) => {
     await lockUser(tx, LOCK_NAMESPACE.sandboxMailbox, userId);
@@ -76,6 +81,15 @@ async function deliver(userId: string, message: NewMessage): Promise<SandboxSent
         historyId: (newest._max.historyId ?? 0) + 1,
         messageId: `<${randomUUID()}@sandbox.mail>`,
         internalDate: new Date(),
+        files: {
+          create: files.map((file, position) => ({
+            position,
+            filename: file.filename,
+            mimeType: file.mimeType,
+            size: file.data.length,
+            data: file.data,
+          })),
+        },
       },
     });
     return { id: created.id, threadId: created.threadId };
@@ -152,6 +166,7 @@ export async function deliverSentMail(
     referenceIds: mail.references,
     body: mail.body.slice(0, BODY_LIMIT),
     html: mail.html?.slice(0, BODY_LIMIT) ?? null,
+    files: mail.files,
   });
 }
 

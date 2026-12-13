@@ -4,7 +4,7 @@
  * of a reply the user sends from here goes to Gmail and is not kept or logged either.
  */
 import { z } from 'zod';
-import { DraftDocSchema } from './conversation';
+import { DraftDocSchema, MAIL_FILE_COUNT_LIMIT, MAIL_FILE_NAME_LIMIT } from './conversation';
 
 const IsoDateTime = z.iso.datetime({ offset: true });
 
@@ -54,6 +54,14 @@ export const ListMailboxThreadsResponseSchema = z.object({
 export type ListMailboxThreadsResponse = z.infer<typeof ListMailboxThreadsResponseSchema>;
 
 export const MailboxQuerySchema = z.object({ pageToken: z.string().min(1).max(500).optional() });
+
+/** `?view=1`: open the user's own PDF or picture in the browser tab instead of downloading it. */
+export const AttachmentQuerySchema = z.object({
+  view: z
+    .literal('1')
+    .optional()
+    .transform((value) => value === '1'),
+});
 
 export const MailAttachmentSchema = z.object({
   /** Position of the attachment inside the message; stable for one message. */
@@ -107,6 +115,74 @@ export const MailThreadSchema = z.object({
 });
 export type MailThread = z.infer<typeof MailThreadSchema>;
 
+/** Gmail IDs are short URL-safe tokens. */
+export const MailIdSchema = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
+export const MailPartIdSchema = z.string().regex(/^[0-9]+(\.[0-9]+){0,9}$/);
+
+// ─── Files a reply carries (owner, 11 Dec 2026) ─────────────────────────────
+
+/**
+ * The files a reply may carry, by the name's ending: documents such as a CV, and pictures. The
+ * type sent to Gmail comes from here, never from the browser. Other files (programs, archives,
+ * web pages) are refused.
+ */
+export const MAIL_FILE_TYPES: Readonly<Record<string, string>> = {
+  pdf: 'application/pdf',
+  doc: 'application/msword',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  odt: 'application/vnd.oasis.opendocument.text',
+  rtf: 'application/rtf',
+  txt: 'text/plain',
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+};
+
+/** The type of a file a reply may carry, from its name's ending; null for any other file. */
+export function mailFileType(filename: string): string | null {
+  const ending = /\.([A-Za-z0-9]{1,5})$/.exec(filename.trim())?.[1].toLowerCase();
+  return (ending && MAIL_FILE_TYPES[ending]) ?? null;
+}
+
+/**
+ * All files of one reply together, in bytes. Gmail takes 25 MB, but the API runs on a small
+ * server with a monthly data allowance, and a CV is far smaller (owner, 11 Dec 2026).
+ */
+export const MAIL_FILES_SIZE_LIMIT = 10 * 1024 * 1024;
+
+/** A file from the user's device, sent as base64 with the reply. It is never stored. */
+export const MailFileUploadSchema = z.strictObject({
+  name: z.string().trim().min(1).max(MAIL_FILE_NAME_LIMIT),
+  data: z.base64().min(1),
+});
+export type MailFileUpload = z.infer<typeof MailFileUploadSchema>;
+
+/** A file the user sent before, attached again: it is read from that sent mail in Gmail. */
+export const SentFileRefSchema = z.strictObject({
+  messageId: MailIdSchema,
+  partId: MailPartIdSchema,
+});
+export type SentFileRef = z.infer<typeof SentFileRefSchema>;
+
+// ─── GET /api/mailbox/sent-files ────────────────────────────────────────────
+
+/**
+ * A file the user sent: read live from Gmail's Sent folder, newest first, one entry per file
+ * name. NorthList keeps no list of its own (owner, 11 Dec 2026).
+ */
+export const SentFileSchema = z.object({
+  messageId: z.string(),
+  partId: z.string(),
+  filename: z.string(),
+  mimeType: z.string(),
+  size: z.number().int().nonnegative(),
+  sentAt: IsoDateTime.nullable(),
+});
+export type SentFile = z.infer<typeof SentFileSchema>;
+
+export const ListSentFilesResponseSchema = z.object({ files: z.array(SentFileSchema) });
+export type ListSentFilesResponse = z.infer<typeof ListSentFilesResponseSchema>;
+
 // ─── POST /api/mailbox/threads/:threadId/replies ────────────────────────────
 
 /**
@@ -134,6 +210,10 @@ export const SendMailReplyRequestSchema = z.strictObject({
    * false: only to the person who wrote. The request never names an address.
    */
   toAll: z.boolean().optional(),
+  /** Files from the user's device. Together with `sentFiles`, at most five and 10 MB. */
+  files: z.array(MailFileUploadSchema).max(MAIL_FILE_COUNT_LIMIT).optional(),
+  /** Files the user sent before (`GET /api/mailbox/sent-files`), attached again. */
+  sentFiles: z.array(SentFileRefSchema).max(MAIL_FILE_COUNT_LIMIT).optional(),
 });
 export type SendMailReplyRequest = z.infer<typeof SendMailReplyRequestSchema>;
 
@@ -144,7 +224,3 @@ export const SendMailReplyResponseSchema = z.object({
   sentAt: IsoDateTime,
 });
 export type SendMailReplyResponse = z.infer<typeof SendMailReplyResponseSchema>;
-
-/** Gmail IDs are short URL-safe tokens. */
-export const MailIdSchema = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
-export const MailPartIdSchema = z.string().regex(/^[0-9]+(\.[0-9]+){0,9}$/);

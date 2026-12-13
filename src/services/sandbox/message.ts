@@ -2,7 +2,7 @@
  * A sandbox message in the shape Gmail gives its messages, so the app reads sandbox mail with
  * the same code as real mail (`gmailSync.ts`, `gmailFetcher.ts`, `mailbox.ts`).
  */
-import type { SandboxMessage } from '@prisma/client';
+import type { SandboxFile, SandboxMessage } from '@prisma/client';
 import { gmail_v1 } from '../google';
 
 /** Gmail's name for the "Primary" tab. Every received sandbox mail arrives there. */
@@ -21,7 +21,24 @@ export const htmlOf = (body: string): string =>
 
 const encode = (text: string) => Buffer.from(text, 'utf8').toString('base64url');
 
-function headersOf(message: SandboxMessage): gmail_v1.Schema$MessagePartHeader[] {
+/** What a mail's reading needs of its files: everything but the bytes. */
+export type SandboxFileInfo = Omit<SandboxFile, 'data'>;
+export const FILE_INFO = {
+  messageId: true,
+  position: true,
+  filename: true,
+  mimeType: true,
+  size: true,
+} as const;
+
+/** A sandbox message as read for Gmail's shapes, with its files when it has any. */
+export type ReadableMessage = SandboxMessage & { files?: SandboxFileInfo[] };
+
+/** The ID Gmail's attachment call takes for one file of a sandbox mail. */
+export const fileAttachmentId = (file: Pick<SandboxFile, 'messageId' | 'position'>) =>
+  `sandbox-file-${file.messageId}-${file.position}`;
+
+function headersOf(message: ReadableMessage): gmail_v1.Schema$MessagePartHeader[] {
   return [
     { name: 'MIME-Version', value: '1.0' },
     { name: 'Date', value: message.internalDate.toUTCString() },
@@ -32,7 +49,10 @@ function headersOf(message: SandboxMessage): gmail_v1.Schema$MessagePartHeader[]
     { name: 'From', value: message.sender },
     { name: 'To', value: message.recipient },
     ...(message.cc ? [{ name: 'Cc', value: message.cc }] : []),
-    { name: 'Content-Type', value: `multipart/alternative; boundary="sandbox-${message.id}"` },
+    {
+      name: 'Content-Type',
+      value: `multipart/${message.files?.length ? 'mixed' : 'alternative'}; boundary="sandbox-${message.id}"`,
+    },
   ];
 }
 
@@ -46,12 +66,27 @@ function textPart(partId: string, mimeType: string, text: string): gmail_v1.Sche
   };
 }
 
+/** One file of a mail as Gmail lists it: its name and size, and the ID that fetches it. */
+function filePart(file: SandboxFileInfo): gmail_v1.Schema$MessagePart {
+  return {
+    partId: String(file.position + 1),
+    mimeType: file.mimeType,
+    filename: file.filename,
+    headers: [
+      { name: 'Content-Type', value: `${file.mimeType}; name="${file.filename}"` },
+      { name: 'Content-Disposition', value: `attachment; filename="${file.filename}"` },
+    ],
+    body: { size: file.size, attachmentId: fileAttachmentId(file) },
+  };
+}
+
 /**
  * `full` carries the text as a plain part and an HTML part, as a mail from Gmail's own compose
- * window does. `metadata` carries only the headers asked for, or all of them.
+ * window does, and after them any files, as Gmail lists a mail with files. `metadata` carries only
+ * the headers asked for, or all of them.
  */
 export function toGmailMessage(
-  message: SandboxMessage,
+  message: ReadableMessage,
   format: string = 'full',
   metadataHeaders?: string[],
 ): gmail_v1.Schema$Message {
@@ -77,20 +112,47 @@ export function toGmailMessage(
           : headers,
       },
     };
+  const html = message.html ?? htmlOf(message.body);
+  if (!message.files?.length)
+    return {
+      ...base,
+      payload: {
+        partId: '',
+        mimeType: 'multipart/alternative',
+        filename: '',
+        headers,
+        body: { size: 0 },
+        parts: [textPart('0', 'text/plain', message.body), textPart('1', 'text/html', html)],
+      },
+    };
   return {
     ...base,
     payload: {
       partId: '',
-      mimeType: 'multipart/alternative',
+      mimeType: 'multipart/mixed',
       filename: '',
       headers,
       body: { size: 0 },
       parts: [
-        textPart('0', 'text/plain', message.body),
-        textPart('1', 'text/html', message.html ?? htmlOf(message.body)),
+        {
+          partId: '0',
+          mimeType: 'multipart/alternative',
+          filename: '',
+          headers: [{ name: 'Content-Type', value: 'multipart/alternative' }],
+          body: { size: 0 },
+          parts: [textPart('0.0', 'text/plain', message.body), textPart('0.1', 'text/html', html)],
+        },
+        ...message.files.map(filePart),
       ],
     },
   };
+}
+
+/** A file on a mail handed to Gmail's send call. */
+export interface RawFile {
+  filename: string;
+  mimeType: string;
+  data: Buffer;
 }
 
 /** What the sandbox keeps of a mail handed to Gmail's send call. */
@@ -103,6 +165,8 @@ export interface RawMail {
   body: string;
   /** The HTML part of a formatted reply; left out for a plain-text mail. */
   html?: string;
+  /** The files after the text, in their order; left out for a mail without files. */
+  files?: RawFile[];
 }
 
 /** "=?UTF-8?B?…?=" words in a header, as a mail program writes text outside ASCII. */
@@ -126,6 +190,71 @@ function decodePart(part: string): { type: string; text: string } | null {
   return { type, text: Buffer.from(part.slice(split + 4), 'base64').toString('utf8') };
 }
 
+/** A file name parameter as the app writes it: quoted, or UTF-8 in pieces (`name*0*=UTF-8''…`). */
+function fileNameOf(head: string): string | null {
+  const unfolded = head.replace(/\r\n[ \t]+/g, ' ');
+  const quoted = /filename="([^"]*)"/i.exec(unfolded)?.[1];
+  if (quoted !== undefined) return quoted;
+  const pieces = [...unfolded.matchAll(/filename\*(\d+)\*=(?:UTF-8'')?([^;\s]*)/gi)];
+  if (!pieces.length) return null;
+  return decodeURIComponent(
+    pieces
+      .sort((a, b) => Number(a[1]) - Number(b[1]))
+      .map((piece) => piece[2])
+      .join(''),
+  );
+}
+
+/** An attached file part (`Content-Disposition: attachment`), or null for any other part. */
+function filePartOf(part: string): RawFile | null {
+  const split = part.indexOf('\r\n\r\n');
+  if (split < 0) return null;
+  const head = part.slice(0, split);
+  if (!/content-disposition:\s*attachment/i.test(head)) return null;
+  const filename = fileNameOf(head);
+  const mimeType = head
+    .match(/content-type:\s*([^;\r\n]+)/i)?.[1]
+    .trim()
+    .toLowerCase();
+  if (!filename || !mimeType) return null;
+  return { filename, mimeType, data: Buffer.from(part.slice(split + 4), 'base64') };
+}
+
+/** A part's own headers as a map, its folded lines joined. */
+function headerMap(head: string): Map<string, string> {
+  const headers = new Map<string, string>();
+  // A header line that starts with a space continues the line before it.
+  for (const line of head.replace(/\r\n[ \t]+/g, ' ').split('\r\n')) {
+    const colon = line.indexOf(':');
+    if (colon > 0) headers.set(line.slice(0, colon).toLowerCase(), line.slice(colon + 1).trim());
+  }
+  return headers;
+}
+
+/**
+ * A mail with files (`multipart/mixed`), as the app writes one: its first part is the text, each
+ * further part one file.
+ */
+function mixedParts(
+  body: string,
+  boundary: string,
+): { text?: string; html?: string; files: RawFile[] } | null {
+  const chunks = body
+    .split(`--${boundary}`)
+    .slice(1)
+    .filter((chunk) => !chunk.startsWith('--'))
+    .map((chunk) => chunk.replace(/^\r\n/, '').replace(/\r\n$/, ''));
+  if (!chunks.length) return null;
+  const [first, ...rest] = chunks;
+  const split = first.indexOf('\r\n\r\n');
+  if (split < 0) return null;
+  const text = bodyParts(headerMap(first.slice(0, split)), first.slice(split + 4));
+  if (!text) return null;
+  const files = rest.map(filePartOf);
+  if (files.some((file) => !file)) return null;
+  return { ...text, files: files.filter((file): file is RawFile => file !== null) };
+}
+
 /** The plain text and the HTML of a two-part mail (`multipart/alternative`), as the app writes one. */
 function alternativeParts(body: string, boundary: string): { text?: string; html?: string } {
   const found: { text?: string; html?: string } = {};
@@ -141,7 +270,11 @@ function alternativeParts(body: string, boundary: string): { text?: string; html
 function bodyParts(
   headers: Map<string, string>,
   body: string,
-): { text?: string; html?: string } | null {
+): { text?: string; html?: string; files?: RawFile[] } | null {
+  const mixed = headers
+    .get('content-type')
+    ?.match(/^multipart\/mixed;\s*boundary="?([^";]+)"?/i)?.[1];
+  if (mixed) return mixedParts(body, mixed);
   const boundary = headers
     .get('content-type')
     ?.match(/^multipart\/alternative;\s*boundary="?([^";]+)"?/i)?.[1];
@@ -159,15 +292,7 @@ export function fromRawMail(raw: string): RawMail | null {
   const mail = Buffer.from(raw, 'base64url').toString('utf8');
   const split = mail.indexOf('\r\n\r\n');
   if (split < 0) return null;
-  const headers = new Map<string, string>();
-  // A header line that starts with a space continues the line before it.
-  for (const line of mail
-    .slice(0, split)
-    .replace(/\r\n[ \t]+/g, ' ')
-    .split('\r\n')) {
-    const colon = line.indexOf(':');
-    if (colon > 0) headers.set(line.slice(0, colon).toLowerCase(), line.slice(colon + 1).trim());
-  }
+  const headers = headerMap(mail.slice(0, split));
   const to = headers.get('to');
   if (!to) return null;
   const parts = bodyParts(headers, mail.slice(split + 4));
@@ -181,5 +306,6 @@ export function fromRawMail(raw: string): RawMail | null {
     references: headers.get('references'),
     body: parts.text,
     ...(parts.html !== undefined ? { html: parts.html } : {}),
+    ...(parts.files?.length ? { files: parts.files } : {}),
   };
 }

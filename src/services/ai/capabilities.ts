@@ -18,7 +18,7 @@ import {
 import { extractionContractFor } from './extractionVersions';
 import { ProviderFailure } from './errors';
 import {
-  REPLY_READ_V2_CONTRACT,
+  REPLY_READ_V3_CONTRACT,
   replyReadContractFor,
   type ReplyRead,
   type ReplyReadInput,
@@ -133,7 +133,7 @@ export function bindCapabilities(client: ProviderClient, models: BoundModels): A
       },
     },
     replies: {
-      read: (input, version = REPLY_READ_V2_CONTRACT.version) => {
+      read: (input, version = REPLY_READ_V3_CONTRACT.version) => {
         const contract = replyReadContractFor(version);
         return run(client, contract, models[contract.role], JSON.stringify(input));
       },

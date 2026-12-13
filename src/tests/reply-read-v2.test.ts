@@ -13,7 +13,7 @@ import { app } from '../index';
 import { prisma } from '../db/prisma';
 import { ApplicationResponseSchema, ConversationDetailSchema } from '../contracts';
 import { createProviderClient } from '../services/ai/providers';
-import { fetchMessageBody } from '../services/gmailFetcher';
+import { fetchMessageWithFileNames } from '../services/gmailFetcher';
 import { closeDueDeclines } from '../services/applicationDecline';
 import { noteSentForReading, readSentReply } from '../services/replyReading';
 import { enqueueReplyReading } from '../services/enqueue';
@@ -130,7 +130,10 @@ beforeEach(async () => {
   await prisma.outgoingEmail.deleteMany({ where: { userId: owner } });
   await prisma.application.deleteMany({ where: { userId: owner } });
   await prisma.aIModelPause.deleteMany({ where: { userId: owner } });
-  vi.mocked(fetchMessageBody).mockResolvedValue("I'm writing to decline the interview invitation.");
+  vi.mocked(fetchMessageWithFileNames).mockResolvedValue({
+    body: "I'm writing to decline the interview invitation.",
+    files: [],
+  });
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -275,7 +278,10 @@ describe('a reply that asks them a question (owner, 17 Nov 2026)', () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(at(17));
     const { ask } = await interviewThread('t-asked');
-    vi.mocked(fetchMessageBody).mockResolvedValue('Before I confirm: is the interview remote?');
+    vi.mocked(fetchMessageWithFileNames).mockResolvedValue({
+      body: 'Before I confirm: is the interview remote?',
+      files: [],
+    });
     const sent = await replyRead('t-asked', at(15), (ids) => ({
       asks: ids.map((id) => ({ id, outcome: 'ASKED_BACK' })),
       leavesJob: false,
@@ -383,7 +389,10 @@ describe('Read my reply again (owner, 19 Nov 2026)', () => {
     expect(vi.mocked(enqueueReplyReading)).toHaveBeenCalledWith(owner, sent.id);
     expect((await conversation('t-again')).request).toMatchObject({ replyRead: 'WAITING' });
 
-    vi.mocked(fetchMessageBody).mockResolvedValue('Before I confirm: is the interview remote?');
+    vi.mocked(fetchMessageWithFileNames).mockResolvedValue({
+      body: 'Before I confirm: is the interview remote?',
+      files: [],
+    });
     vi.mocked(createProviderClient).mockReturnValue(
       fakeProviderClient({
         extraction: (input: string) => ({
@@ -409,7 +418,10 @@ describe('Read my reply again (owner, 19 Nov 2026)', () => {
     expect(none.status).toBe(409);
     expect(none.body.error.code).toBe('NOTHING_TO_READ');
 
-    vi.mocked(fetchMessageBody).mockResolvedValue('Is the interview remote?');
+    vi.mocked(fetchMessageWithFileNames).mockResolvedValue({
+      body: 'Is the interview remote?',
+      files: [],
+    });
     await replyRead('t-none', at(15), (ids) => ({
       asks: ids.map((id) => ({ id, outcome: 'ASKED_BACK' })),
       leavesJob: false,

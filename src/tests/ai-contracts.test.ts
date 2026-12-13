@@ -38,6 +38,7 @@ import { TerminalAIError } from '../services/ai/errors';
 import {
   REPLY_READ_CONTRACT,
   REPLY_READ_V2_CONTRACT,
+  REPLY_READ_V3_CONTRACT,
   replyOutcomes,
   replyReadContractFor,
 } from '../services/ai/replyRead';
@@ -249,7 +250,9 @@ const FINGERPRINTS: Record<string, string> = {
   'extraction/v13': '14782a4b63e02c8ac053a979e09ff3d58298e20d164ed4b437b5e7a1d74e65b4',
   'reply-read/v1': '05c061e1271722e8a69ad8cafb0001953798d39f876935244ab03dfd98960194',
   'reply-read/v2': 'ce8defac6002249e1aa6d5cc6111f247dd2c23e81e234e327658cb5a3f0dedc3',
+  'reply-read/v3': '82feac2e96f8fb7631193fd51c718839dcbd007b2cb1a654935e41c21eccea8a',
   'reply-draft/v1': 'ee4f41efa4161099642fb9725dddbe0942ce001aac84fac7dd1e808ab608fa35',
+  'reply-draft/v2': 'a1a0e65bbe05a28bc3c40fe3e1359b1d50cb13138a4dd3ef039c63a223866c77',
   'reply-improve/v1': '4932c1af58e2d64a7455d93edf36cf2a789b6031b85456f7d00c0e30839fab92',
 };
 const fingerprint = (contract: AIContract<unknown>) =>
@@ -299,6 +302,7 @@ describe('provider-neutral AI contracts', () => {
     EXTRACTION_V13_CONTRACT,
     REPLY_READ_CONTRACT,
     REPLY_READ_V2_CONTRACT,
+    REPLY_READ_V3_CONTRACT,
     REPLY_DRAFT_CONTRACT,
     REPLY_IMPROVE_CONTRACT,
   ])('keeps $version bound to one prompt and schema', (contract) => {
@@ -477,12 +481,16 @@ describe('long mails (owner, 17 Nov 2026)', () => {
   });
 });
 
-describe('reading the reply, v2 (owner, 17 Nov 2026)', () => {
-  it('reads new replies with v2 and finishes older ones on v1', () => {
+describe('reading the reply, v2 (owner, 17 Nov 2026) and v3 (owner, 11 Dec 2026)', () => {
+  it('reads new replies with v3 and finishes older ones on the version they were queued for', () => {
+    expect(replyReadContractFor('reply-read/v3')).toBe(REPLY_READ_V3_CONTRACT);
     expect(replyReadContractFor('reply-read/v2')).toBe(REPLY_READ_V2_CONTRACT);
     expect(replyReadContractFor('reply-read/v1')).toBe(REPLY_READ_CONTRACT);
     expect(replyReadContractFor(null)).toBe(REPLY_READ_CONTRACT);
-    expect(() => replyReadContractFor('reply-read/v3')).toThrow(TerminalAIError);
+    expect(() => replyReadContractFor('reply-read/v4')).toThrow(TerminalAIError);
+    expect(REPLY_READ_V3_CONTRACT.schema).toBe(REPLY_READ_V2_CONTRACT.schema);
+    expect(REPLY_READ_V3_CONTRACT.instructions).toContain('files has a file that fits it');
+    expect(REPLY_READ_V3_CONTRACT.instructions).toContain('the user forgot to attach it');
     expect(REPLY_READ_V2_CONTRACT.instructions).toContain('DECLINED');
     expect(REPLY_READ_V2_CONTRACT.instructions).toContain('ASKED_BACK');
     expect(REPLY_READ_V2_CONTRACT.instructions).toContain('leavesJob');
@@ -495,6 +503,7 @@ describe('reading the reply, v2 (owner, 17 Nov 2026)', () => {
     });
     const v2 = { asks: [{ id: 'ask-1', outcome: 'DECLINED' }], leavesJob: true };
     expect(replyOutcomes('reply-read/v2', v2)).toEqual(v2);
+    expect(replyOutcomes('reply-read/v3', v2)).toEqual(v2);
   });
 });
 
