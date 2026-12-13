@@ -30,8 +30,11 @@ const RATE_LIMIT_BASE_MS = 60_000;
 const MAX_COOLDOWN_MS = 30 * 60_000;
 const RETRY_AFTER_MIN_MS = 10_000;
 const RETRY_AFTER_MAX_MS = 60 * 60_000;
-/** A credit, key or model problem of the free AI is tried again after an hour. */
-const FREE_AI_PROBLEM_RETRY_MS = 60 * 60_000;
+/**
+ * A credit, key or model problem of the free AI is tried again after 10 minutes (owner, 13 Dec
+ * 2026): a refused call costs nothing, and a top-up should not wait an hour.
+ */
+const FREE_AI_PROBLEM_RETRY_MS = 10 * 60_000;
 
 /** AI calls per user per UTC day on the user's own key. 0 pauses all AI calls. */
 export const userDailyCallLimit = () => aiSetting(config.userDailyCallLimit);
@@ -249,7 +252,7 @@ export async function noteProviderFailure(
 /**
  * Records a failure of the free AI for everyone on it, and returns when its shared pause ends.
  * Busy, rate limited or no answer in time pauses as a user's own model would, growing on the busy
- * answers in a row. A credit, key or model problem is tried again after an hour, and the owner is
+ * answers in a row. A credit, key or model problem is tried again after 10 minutes, and the owner is
  * told once (`alertOwnerOfFreePause`); no user is ever asked to fix it.
  */
 async function pauseFreeAI(
