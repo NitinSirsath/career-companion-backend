@@ -3,7 +3,8 @@
  * runs on Career Companion's own OpenRouter key for every user who chose it. One pause per model is
  * shared by all of them, so one busy answer holds everyone back instead of each user asking
  * OpenRouter again. Nothing here is the user's to fix: a credit, key or model problem pauses the
- * free AI, tries again every hour, and tells the owner once.
+ * free AI, tries again every 10 minutes, and tells the owner once. The owner can also try again at
+ * once or switch the free AI off from the Admin page (`services/adminFreeAI.ts`).
  */
 import { AIAccessIssue, Prisma } from '@prisma/client';
 import { prisma } from '../../db/prisma';
@@ -12,13 +13,17 @@ import { freeAIEnabled, freeAIOpenRouterKey } from '../../utils/config';
 import { logEvent, logWarn } from '../../utils/log';
 import { sendOwnerAlert } from '../notifications/ownerAlert';
 import type { FreeAIReason } from './errors';
+import { freeAISwitchedOff } from './freeAISwitch';
 
 export const FREE_AI_PROVIDER = 'career-companion';
 
 export const isFreeAI = (providerId: string | null | undefined) => providerId === FREE_AI_PROVIDER;
 
-/** The free AI runs only while its key is set and it is switched on. */
-export const freeAIAvailable = () => !!freeAIOpenRouterKey() && freeAIEnabled();
+/** The free AI is ready on the server: its key is set and FREE_AI_ENABLED does not switch it off. */
+export const freeAIOnServer = () => !!freeAIOpenRouterKey() && freeAIEnabled();
+
+/** The free AI runs only while it is ready on the server and the owner has not switched it off. */
+export const freeAIAvailable = () => freeAIOnServer() && !freeAISwitchedOff();
 
 /** Career Companion's key for the free AI. Read it only after `freeAIAvailable()`. */
 export function freeAIKey(): string {
@@ -27,7 +32,7 @@ export function freeAIKey(): string {
   return key;
 }
 
-/** Problems that wait an hour and are told to the owner; any other pause is a busy one. */
+/** Problems that wait 10 minutes and are told to the owner; any other pause is a busy one. */
 const PROBLEMS: readonly AIAccessIssue[] = [
   'ACCOUNT_OR_BILLING',
   'KEY_REJECTED',
@@ -82,7 +87,7 @@ export async function alertOwnerOfFreePause(): Promise<void> {
       });
       if (!claimed.count) continue;
       const sent = await sendOwnerAlert(
-        `NorthList free AI is paused for every user on it. ${ALERTS[pause.reason] ?? ''} Their mails wait and are tried again every hour.`,
+        `NorthList free AI is paused for every user on it. ${ALERTS[pause.reason] ?? ''} Their mails wait and are tried again every 10 minutes, or at once with Try free AI now on the Admin page.`,
       );
       logEvent('free_ai_owner_alerted', { model: pause.model, reason: pause.reason, sent });
     }

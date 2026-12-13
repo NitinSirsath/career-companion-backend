@@ -6,6 +6,9 @@
  *   GET  /api/admin/free-ai-money            what the free AI key spent and has left (OpenRouter)
  *   POST /api/admin/accounts/:id/suspend     suspend, or change the reason
  *   POST /api/admin/accounts/:id/resume      end the suspension
+ *   POST /api/admin/accounts/:id/read-waiting send the account's waiting mails to the AI again
+ *   POST /api/admin/free-ai/retry            end the free AI's pauses now, read waiting mails
+ *   POST /api/admin/free-ai/switch           switch the free AI off or on
  *   GET  /api/admin/messages                 the last messages sent, and devices with alerts on
  *   POST /api/admin/messages                 send a message to everyone or one account
  *   POST /api/admin/messages/:id/remove      stop showing a message
@@ -13,10 +16,11 @@
  */
 import { Router } from 'express';
 import { z } from 'zod';
-import { AdminSuspendRequestSchema } from '../contracts/admin';
+import { AdminFreeAISwitchRequestSchema, AdminSuspendRequestSchema } from '../contracts/admin';
 import { SendOwnerMessageRequestSchema } from '../contracts/messages';
 import { requireAdmin } from '../middleware/auth';
 import { readAdminAccount, readAdminOverview, readFreeAIMoney } from '../services/admin';
+import { readAccountWaitingMails, retryFreeAINow, switchFreeAI } from '../services/adminFreeAI';
 import { adminListMessages, removeOwnerMessage, sendOwnerMessage } from '../services/ownerMessages';
 import { listReleaseInvites } from '../services/releaseInvites';
 import { resumeAccount, suspendAccount } from '../services/suspension';
@@ -60,6 +64,34 @@ adminRouter.post('/accounts/:id/resume', async (req, res, next) => {
     const userId = IdSchema.parse(req.params.id);
     await resumeAccount(userId);
     res.json({ account: await readAdminAccount(adminUserId, userId) });
+  } catch (error) {
+    next(error);
+  }
+});
+
+adminRouter.post('/accounts/:id/read-waiting', async (req, res, next) => {
+  try {
+    const adminUserId = req.auth!.user.id;
+    const userId = IdSchema.parse(req.params.id);
+    const offered = await readAccountWaitingMails(userId);
+    res.json({ account: await readAdminAccount(adminUserId, userId), offered });
+  } catch (error) {
+    next(error);
+  }
+});
+
+adminRouter.post('/free-ai/retry', async (_req, res, next) => {
+  try {
+    res.json({ accounts: await retryFreeAINow() });
+  } catch (error) {
+    next(error);
+  }
+});
+
+adminRouter.post('/free-ai/switch', async (req, res, next) => {
+  try {
+    const { off } = AdminFreeAISwitchRequestSchema.parse(req.body);
+    res.json(await switchFreeAI(off));
   } catch (error) {
     next(error);
   }

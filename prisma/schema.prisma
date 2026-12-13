@@ -937,6 +937,16 @@ model FreeAIPause {
   @@map("free_ai_pauses")
 }
 
+/// The owner's free AI switch on the Admin page (owner, 13 Dec 2026), on top of FREE_AI_ENABLED.
+/// One row at most, id 1; no row means on.
+model FreeAISwitch {
+  id        Int      @id @default(1)
+  off       Boolean
+  changedAt DateTime @updatedAt
+
+  @@map("free_ai_switch")
+}
+
 /// Career Companion's own per-user counts for one UTC day. `calls` is the safety limit counter.
 /// Not provider quota or billing data.
 model AIUsageDay {

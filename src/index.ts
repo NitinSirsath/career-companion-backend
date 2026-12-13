@@ -139,13 +139,17 @@ app.use(unknownPath);
 app.use(errorHandler);
 
 import { startWorkers } from './jobs/startWorkers';
+import { loadFreeAISwitch } from './services/ai/freeAISwitch';
 import { ensureTestAccounts } from './services/testAccounts';
 import { stopQueue } from './services/queue';
 import { prisma } from './db/prisma';
 
 if (!isTest()) {
   let shuttingDown = false;
-  void startWorkers(undefined, { isShuttingDown: () => shuttingDown });
+  // The owner's free AI switch first, so no worker reads a mail with the free AI switched off.
+  void loadFreeAISwitch()
+    .catch((err) => logError('free_ai_switch_not_loaded', {}, err))
+    .then(() => startWorkers(undefined, { isShuttingDown: () => shuttingDown }));
   ensureTestAccounts().catch((err) => logError('test_accounts_failed', {}, err));
 
   const server = app.listen(port(), () => {

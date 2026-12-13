@@ -16,6 +16,7 @@ import { prisma } from '../db/prisma';
 import { AppError } from '../errors';
 import { betaUserLimit, freeAIOpenRouterKey, mailDailyReplyLimit } from '../utils/config';
 import { logWarn } from '../utils/log';
+import { freeAIState } from './adminFreeAI';
 import { isFreeAI } from './ai/freeAI';
 import { dailyCallLimit, utcDay } from './ai/usage';
 import { isTestAccountEmail } from './testAccounts';
@@ -52,7 +53,7 @@ function loadUsers(where: { id?: string } = {}) {
 async function loadCounts(userIds: string[], now: Date) {
   const since24h = new Date(now.getTime() - DAY_MS);
   const scanFrom = utcDay(new Date(now.getTime() - (MAILS_CHECKED_DAYS - 1) * DAY_MS));
-  const [usage, replies, failed, scans] = await Promise.all([
+  const [usage, replies, failed, scans, waiting] = await Promise.all([
     prisma.aIUsageDay.findMany({
       where: { userId: { in: userIds }, day: utcDay(now) },
       select: { userId: true, calls: true },
@@ -76,6 +77,12 @@ async function loadCounts(userIds: string[], now: Date) {
       where: { userId: { in: userIds }, day: { gte: scanFrom } },
       _sum: { count: true },
     }),
+    prisma.email.groupBy({
+      by: ['userId'],
+      where: { userId: { in: userIds }, processingState: 'PENDING' },
+      _count: { _all: true },
+      _min: { createdAt: true },
+    }),
   ]);
   const failedBy = new Map<string, number>();
   for (const row of failed)
@@ -85,6 +92,18 @@ async function loadCounts(userIds: string[], now: Date) {
     repliesLast24h: new Map(replies.map((row) => [row.userId, row._count._all])),
     failedLast24h: failedBy,
     mailsChecked: new Map(scans.map((row) => [row.userId, row._sum.count ?? 0])),
+    waiting: new Map(waiting.map((row) => [row.userId, row])),
+  };
+}
+
+type Counts = Awaited<ReturnType<typeof loadCounts>>;
+
+/** The account's mails not read by the AI yet: how many, and when the oldest was saved. */
+function waitingOf(counts: Counts, userId: string) {
+  const row = counts.waiting.get(userId);
+  return {
+    waitingMails: row?._count._all ?? 0,
+    oldestWaitingAt: row?._min.createdAt?.toISOString() ?? null,
   };
 }
 
@@ -100,11 +119,7 @@ function keyProblem(configuration: UserRow['aiConfiguration']): AdminKeyProblem 
   return parsed.success ? parsed.data : null;
 }
 
-function toAccount(
-  user: UserRow,
-  counts: Awaited<ReturnType<typeof loadCounts>>,
-  adminUserId: string,
-): AdminAccount {
+function toAccount(user: UserRow, counts: Counts, adminUserId: string): AdminAccount {
   const provider = user.aiConfiguration?.provider ?? null;
   const aiLimit = dailyCallLimit(provider);
   const replyLimit = mailDailyReplyLimit();
@@ -130,6 +145,7 @@ function toAccount(
     aiDailyLimit: aiLimit,
     aiFailedLast24h: counts.failedLast24h.get(user.id) ?? 0,
     mailsChecked30d: counts.mailsChecked.get(user.id) ?? 0,
+    ...waitingOf(counts, user.id),
     applications: user._count.applications,
     suspension: suspensionOf(user),
   };
@@ -166,6 +182,7 @@ export async function readAdminOverview(
     generatedAt: now.toISOString(),
     betaUserLimit: betaUserLimit(),
     accounts: users.map((user) => toAccount(user, counts, adminUserId)),
+    freeAI: freeAIState(),
     freeAIPauses: pauses.flatMap((pause) => {
       const reason = AdminFreeAIPauseReasonSchema.safeParse(pause.reason);
       if (!reason.success) return [];
