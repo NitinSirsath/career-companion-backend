@@ -275,13 +275,13 @@ describe('reading mail on the free AI', () => {
     expect(await freePause()).toBeNull();
   });
 
-  it('a used-up credit pauses it for an hour, tells the owner once, and asks no user to fix a key', async () => {
+  it('a used-up credit pauses it for 10 minutes, tells the owner once, and asks no user to fix a key', async () => {
     await useFreeAI(ANNA);
     sorting = refusal('ACCOUNT_OR_BILLING', 402);
     await read(ANNA, await newEmail(ANNA));
     const pause = await freePause();
     expect(pause).toMatchObject({ reason: 'ACCOUNT_OR_BILLING' });
-    expect(secondsFromNow(pause?.resumesAt)).toBe(3600);
+    expect(secondsFromNow(pause?.resumesAt)).toBe(600);
     expect(sendOwnerAlert).toHaveBeenCalledTimes(1);
     expect(vi.mocked(sendOwnerAlert).mock.calls[0][0]).toContain('credit is used up');
     expect(
@@ -292,13 +292,13 @@ describe('reading mail on the free AI', () => {
       reason: 'FREE_AI_BUDGET',
     });
 
-    // The hourly try fails the same way: the owner already knows.
+    // The next try fails the same way: the owner already knows.
     await prisma.freeAIPause.update({
       where: { model: LUNA },
       data: { resumesAt: new Date(Date.now() - 1000) },
     });
     await read(ANNA, await newEmail(ANNA));
-    expect(secondsFromNow((await freePause())?.resumesAt)).toBe(3600);
+    expect(secondsFromNow((await freePause())?.resumesAt)).toBe(600);
     expect(sendOwnerAlert).toHaveBeenCalledTimes(1);
   });
 
