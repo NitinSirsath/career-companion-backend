@@ -58,6 +58,9 @@ export const AdminAccountSchema = z.object({
   aiFailedLast24h: z.number().int().nonnegative(),
   /** Inbox mails the sync took in, last 30 days (by the day each mail arrived). */
   mailsChecked30d: z.number().int().nonnegative(),
+  /** Mails saved but not read by the AI yet, and when the oldest of them was saved. */
+  waitingMails: z.number().int().nonnegative(),
+  oldestWaitingAt: z.iso.datetime().nullable(),
   applications: z.number().int().nonnegative(),
   suspension: AdminSuspensionSchema.nullable(),
 });
@@ -73,6 +76,14 @@ export const AdminFreeAIPauseReasonSchema = z.enum([
   'KEY_UNREADABLE',
 ]);
 
+/**
+ * The free AI's switches (owner, 13 Dec 2026). `onServer`: its key is set and FREE_AI_ENABLED does
+ * not switch it off; the Admin page cannot change that. `switchedOff`: the owner's switch on the
+ * Admin page. The free AI runs only while it is on the server and not switched off.
+ */
+export const AdminFreeAISchema = z.object({ onServer: z.boolean(), switchedOff: z.boolean() });
+export type AdminFreeAI = z.infer<typeof AdminFreeAISchema>;
+
 // GET /api/admin
 export const AdminOverviewSchema = z.object({
   generatedAt: z.iso.datetime(),
@@ -80,6 +91,7 @@ export const AdminOverviewSchema = z.object({
   betaUserLimit: z.number().int().nonnegative(),
   /** Every account, newest first. */
   accounts: z.array(AdminAccountSchema),
+  freeAI: AdminFreeAISchema,
   /** Free AI models paused for every user on it. */
   freeAIPauses: z.array(
     z.object({
@@ -122,3 +134,24 @@ export type AdminSuspendRequest = z.infer<typeof AdminSuspendRequestSchema>;
 // POST /api/admin/accounts/:id/suspend and /resume answer with the changed account.
 export const AdminAccountResponseSchema = z.object({ account: AdminAccountSchema });
 export type AdminAccountResponse = z.infer<typeof AdminAccountResponseSchema>;
+
+// POST /api/admin/accounts/:id/read-waiting: the account's waiting mails go to the AI again, as far
+// as its AI can take them now (a pause or a daily limit still holds them). 409 ACCOUNT_SUSPENDED.
+export const AdminReadWaitingResponseSchema = z.object({
+  account: AdminAccountSchema,
+  /** Mails sent to the AI now; 0 when none could go. */
+  offered: z.number().int().nonnegative(),
+});
+export type AdminReadWaitingResponse = z.infer<typeof AdminReadWaitingResponseSchema>;
+
+// POST /api/admin/free-ai/retry: ends the free AI's pauses now and reads everyone's waiting mails
+// again. 409 FREE_AI_OFF while the free AI is off.
+export const AdminFreeAIRetryResponseSchema = z.object({
+  /** Accounts on the free AI whose waiting mails go to the AI again. */
+  accounts: z.number().int().nonnegative(),
+});
+export type AdminFreeAIRetryResponse = z.infer<typeof AdminFreeAIRetryResponseSchema>;
+
+// POST /api/admin/free-ai/switch: answers with AdminFreeAI.
+export const AdminFreeAISwitchRequestSchema = z.strictObject({ off: z.boolean() });
+export type AdminFreeAISwitchRequest = z.infer<typeof AdminFreeAISwitchRequestSchema>;
