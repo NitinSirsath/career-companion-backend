@@ -152,10 +152,17 @@ export async function mailboxAddress(userId: string): Promise<string | null> {
   return connection?.gmailEmail ?? null;
 }
 
-/** One thread with every message's text, the user's own messages included. Drafts are left out. */
-export async function readMailThread(userId: string, threadId: string): Promise<MailThread> {
-  const own = await mailboxAddress(userId);
-  const { thread, labels } = await readGmail(userId, READ_BUDGET_MS, async (gmail, signal) => {
+/** One thread as Gmail holds it, and the user's labels, which name its messages' labels. */
+export interface GmailThread {
+  thread: gmail_v1.Schema$Thread;
+  labels: gmail_v1.Schema$Label[];
+}
+
+/** What a thread shows; `repliesNoted` is added where the thread is opened (`threadReplies.ts`). */
+export type MailThreadText = Omit<MailThread, 'repliesNoted'>;
+
+export function fetchGmailThread(userId: string, threadId: string): Promise<GmailThread> {
+  return readGmail(userId, READ_BUDGET_MS, async (gmail, signal) => {
     const [found, labelList] = await Promise.all([
       gmail.users.threads.get(
         { userId: 'me', id: threadId, format: 'full' },
@@ -165,6 +172,20 @@ export async function readMailThread(userId: string, threadId: string): Promise<
     ]);
     return { thread: found.data, labels: labelList.data.labels ?? [] };
   });
+}
+
+/** One thread with every message's text, the user's own messages included. Drafts are left out. */
+export async function readMailThread(userId: string, threadId: string): Promise<MailThreadText> {
+  return mailThreadText(userId, threadId, await fetchGmailThread(userId, threadId));
+}
+
+/** The text and reply details of a thread already fetched from Gmail. */
+export async function mailThreadText(
+  userId: string,
+  threadId: string,
+  { thread, labels }: GmailThread,
+): Promise<MailThreadText> {
+  const own = await mailboxAddress(userId);
   const names = labelNames(labels);
   const messages = (thread.messages ?? [])
     .filter((message) => !message.labelIds?.includes('DRAFT'))
