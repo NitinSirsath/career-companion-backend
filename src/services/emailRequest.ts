@@ -59,9 +59,18 @@ type AskChange = Partial<
 >;
 
 /**
+ * The step of LinkedIn's mail that someone wrote to the user there (owner, 14 Dec 2026). The mail
+ * holds only the first words of the message, so the user reads it, and replies, on LinkedIn.
+ */
+export const linkedInStep = (name: string) => `Read ${name}'s message on LinkedIn and reply there.`;
+
+/**
  * The app's own rules on the request the AI read from a mail (owner, 26 Nov 2026), as the changes
  * to keep on its AI result; empty when the read stands. They are saved with the read, so every
  * view of "does this mail ask for something" agrees.
+ * - LinkedIn's mail that someone wrote to the user there (`linkedInFrom`, the writer's name)
+ *   always asks: read the message and reply on LinkedIn, done outside mail. Its sender is a
+ *   no-reply address, so "I did this" closes it.
  * - An automatic or out-of-office reply never asks for anything.
  * - Neither does mass outreach (`isMassOutreach`): a mailing is an advert, not a request.
  * - A "follow up" counts only with a date the app can read: with none there is nothing to do now
@@ -69,8 +78,23 @@ type AskChange = Partial<
  */
 export function askRules(
   read: AskRead,
-  mail: { subject: string | null; receivedAt: Date | null; massOutreach?: boolean },
+  mail: {
+    subject: string | null;
+    receivedAt: Date | null;
+    massOutreach?: boolean;
+    linkedInFrom?: string | null;
+  },
 ): AskChange {
+  if (mail.linkedInFrom)
+    return {
+      actionRequired: true,
+      requestedAction: linkedInStep(mail.linkedInFrom),
+      actionDetail: null,
+      actionDeadline: null,
+      followUpRequired: false,
+      followUpDate: null,
+      ...('askKind' in read ? { askKind: 'OUTSIDE_MAIL' as const, replyChoices: [] } : {}),
+    };
   if (isAutoReply(mail.subject) || mail.massOutreach) {
     if (!read.actionRequired && !read.followUpRequired) return {};
     return {
