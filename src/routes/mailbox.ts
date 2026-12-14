@@ -7,8 +7,9 @@
  *   GET /api/mailbox/sent-files                                    files the user sent before
  *   POST /api/mailbox/threads/:threadId/replies                    send a reply into the thread
  *
- * Nothing here is stored, cached or logged: email text goes only to the signed-in user, and the
- * text and files of a reply go only to Gmail.
+ * No email text is stored, cached or logged: it goes only to the signed-in user, and the text and
+ * files of a reply go only to Gmail. Opening a job conversation's thread notes the user's own
+ * replies in it, IDs and sent time only, as the sync does (`threadReplies.ts`).
  */
 import express, { NextFunction, Request, Response, Router } from 'express';
 import {
@@ -20,8 +21,9 @@ import {
 } from '../contracts/mailbox';
 import { requireAuth } from '../middleware/auth';
 import { MAIL_REPLY_BODY_LIMIT, listSentFiles, viewableType } from '../services/mailFiles';
-import { listMailboxThreads, readMailAttachment, readMailThread } from '../services/mailbox';
+import { listMailboxThreads, readMailAttachment } from '../services/mailbox';
 import { sendMailReply } from '../services/mailReply';
+import { openMailThread } from '../services/threadReplies';
 
 const router = Router();
 router.use(requireAuth);
@@ -55,7 +57,7 @@ router.get(
 
 router.get(
   '/threads/:threadId',
-  handle((req) => readMailThread(req.auth!.user.id, MailIdSchema.parse(req.params.threadId))),
+  handle((req) => openMailThread(req.auth!.user.id, MailIdSchema.parse(req.params.threadId))),
 );
 
 router.post(
