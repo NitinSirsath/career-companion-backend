@@ -116,3 +116,28 @@ export function canReplyTo(sender: string | null, saidNoReply?: ReadonlySet<stri
  */
 export const isMassOutreach = (mail: { bulkMail: boolean; category: EmailCategory | null }) =>
   mail.bulkMail && (mail.category === 'RECRUITER' || mail.category === 'CAREER_CONTACT');
+
+/** LinkedIn's address for "Priya Nair sent you a message". */
+export const LINKEDIN_MESSAGES = 'messages-noreply@linkedin.com';
+
+/**
+ * "Priya Nair sent you a message", "… sent you a new message", "… sent you a message 3 days ago",
+ * "… just messaged you": the name before the words.
+ */
+const LINKEDIN_MESSAGE_SUBJECT =
+  /^(.{1,80}?)\s+(?:has\s+|just\s+)?(?:sent\s+you\s+an?\s+(?:new\s+)?message|messaged\s+you)\b/i;
+
+/**
+ * Who wrote to the user on LinkedIn, read from LinkedIn's mail about it (owner, 14 Dec 2026); null
+ * for any other mail. That mail holds only the first words of the message: the message and the
+ * reply are on LinkedIn.
+ */
+export function linkedInMessageFrom(
+  sender: string | null | undefined,
+  subject: string | null | undefined,
+): string | null {
+  if (!sender || mailAddressOf(sender) !== LINKEDIN_MESSAGES) return null;
+  const name = LINKEDIN_MESSAGE_SUBJECT.exec(subject?.trim() ?? '')?.[1]?.trim();
+  if (!name || /^you\b/i.test(name) || /[@<>]|https?:/i.test(name)) return null;
+  return name;
+}
