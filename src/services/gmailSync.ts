@@ -225,7 +225,7 @@ const sentRef = (m: gmail_v1.Schema$Message): SentRef[] =>
   m.id && m.threadId ? [{ id: m.id, threadId: m.threadId }] : [];
 
 /** Sent by the user and not also delivered to their own inbox. */
-const isSentOnly = (m: gmail_v1.Schema$Message) =>
+export const isSentOnly = (m: gmail_v1.Schema$Message) =>
   !!m.labelIds?.includes('SENT') && !m.labelIds.includes('INBOX');
 
 /**

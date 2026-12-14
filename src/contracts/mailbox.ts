@@ -112,6 +112,13 @@ export const MailThreadSchema = z.object({
    * a reply. The page then offers no reply box. True when `replyTo` is null.
    */
   canReply: z.boolean().default(true),
+  /**
+   * How many of the user's own replies in this thread this read noted for the first time (owner,
+   * 14 Dec 2026): replies written in Gmail itself, in a job conversation, that no sync had noted
+   * yet. Above 0, the conversation may have left Needs action, so the page reads the app's data
+   * again. 0 from an older server.
+   */
+  repliesNoted: z.number().int().nonnegative().default(0),
 });
 export type MailThread = z.infer<typeof MailThreadSchema>;
 
