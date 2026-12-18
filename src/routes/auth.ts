@@ -11,6 +11,7 @@
  *   POST /api/auth/resume-request  a suspended user asks the owner to resume the account
  *   POST /api/auth/onboarding         save the first-run step the user reached
  *   POST /api/auth/onboarding/finish  end the first run (finished or skipped)
+ *   POST /api/auth/delete-account     delete the account and all its data, for good
  *   GET|POST /api/auth/logout
  *
  * `?returnTo=` on connect: the app page to open after sign-in (`next` on /login if it fails).
@@ -19,6 +20,7 @@
 import { randomBytes } from 'crypto';
 import { Router, Request, Response, NextFunction } from 'express';
 import {
+  DeleteAccountRequestSchema,
   OnboardingStepRequestSchema,
   PasswordLoginRequestSchema,
   RegisterRequestSchema,
@@ -27,6 +29,7 @@ import {
 } from '../contracts/auth';
 import { devModeOnly, prodModeOnly } from '../middleware/appMode';
 import { requireAuth, requireSignedIn } from '../middleware/auth';
+import { deleteAccount } from '../services/accountDeletion';
 import {
   googleLoginUrl,
   verifyGoogleLogin,
@@ -249,15 +252,35 @@ router.post(
   }),
 );
 
+/** Ends this browser's session and sends `answer`. */
+function endSession(req: Request, res: Response, next: NextFunction, answer: object) {
+  req.session.destroy((err) => {
+    if (err) {
+      return next(err);
+    }
+    res.clearCookie('cc_session');
+    return res.status(200).json(answer);
+  });
+}
+
+router.post(
+  '/delete-account',
+  requireAuth,
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const { email } = DeleteAccountRequestSchema.parse(req.body);
+      await deleteAccount(req.auth!.user.id, email);
+      // The account's sessions are gone; this ends the one in this browser's cookie.
+      endSession(req, res, next, { deleted: true });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
 const logoutHandler = async (req: Request, res: Response, next: NextFunction) => {
   try {
-    req.session.destroy((err) => {
-      if (err) {
-        return next(err);
-      }
-      res.clearCookie('cc_session');
-      return res.status(200).json({ loggedOut: true });
-    });
+    endSession(req, res, next, { loggedOut: true });
   } catch (err) {
     next(err);
   }
