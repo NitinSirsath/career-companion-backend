@@ -7,7 +7,13 @@ import { boundedBody } from '../mailText';
 import { matchEmailToApplication } from '../matcher';
 import { queueMailAlert } from '../notifications/mailAlerts';
 import { askRules } from '../emailRequest';
-import { isMassOutreach, noReplySenders, saysNoReply, senderName } from '../mailSender';
+import {
+  isMassOutreach,
+  linkedInMessageFrom,
+  noReplySenders,
+  saysNoReply,
+  senderName,
+} from '../mailSender';
 import { tidyRequestsOf } from '../requestUpkeep';
 import { canReplyTo, closeAsksFromRead, openAsksBefore } from '../threadAsks';
 import { AIAccess, resolveAIAccess } from './access';
@@ -339,6 +345,8 @@ export function extractionFields(
   version: string,
   data: unknown,
   mail: {
+    /** The mail's From value. */
+    sender?: string | null;
     senderCanReply: boolean;
     subject: string | null;
     receivedAt: Date | null;
@@ -350,8 +358,14 @@ export function extractionFields(
 ) {
   const read = readFields(version, data, mail.senderCanReply);
   const massOutreach = isMassOutreach(mail);
+  const linkedInFrom = linkedInMessageFrom(mail.sender, mail.subject);
   const { bulkMail, saysNoReply } = mail;
-  return { ...read, ...askRules(read, { ...mail, massOutreach }), bulkMail, saysNoReply };
+  return {
+    ...read,
+    ...askRules(read, { ...mail, massOutreach, linkedInFrom }),
+    bulkMail,
+    saysNoReply,
+  };
 }
 
 function readFields(version: string, data: unknown, senderCanReply: boolean) {
