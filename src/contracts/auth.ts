@@ -84,6 +84,13 @@ export const SetPasswordRequestSchema = z.strictObject({
 });
 export type SetPasswordRequest = z.infer<typeof SetPasswordRequestSchema>;
 
+// POST /api/auth/delete-account: the account's own email, typed again, so nothing goes by accident.
+export const DeleteAccountRequestSchema = z.strictObject({ email: Email });
+export type DeleteAccountRequest = z.infer<typeof DeleteAccountRequestSchema>;
+
+export const DeleteAccountResponseSchema = z.object({ deleted: z.literal(true) });
+export type DeleteAccountResponse = z.infer<typeof DeleteAccountResponseSchema>;
+
 // POST /api/auth/register (dev mode only; 404 in prod, where Google sign-in creates the account)
 export const RegisterRequestSchema = z.strictObject({
   email: Email,
