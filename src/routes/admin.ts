@@ -13,6 +13,7 @@
  *   POST /api/admin/messages                 send a message to everyone or one account
  *   POST /api/admin/messages/:id/remove      stop showing a message
  *   GET  /api/admin/invites                  requests for an invite to the release, newest first
+ *   GET  /api/admin/core-list                the users on the core list, newest first
  */
 import { Router } from 'express';
 import { z } from 'zod';
@@ -21,6 +22,7 @@ import { SendOwnerMessageRequestSchema } from '../contracts/messages';
 import { requireAdmin } from '../middleware/auth';
 import { readAdminAccount, readAdminOverview, readFreeAIMoney } from '../services/admin';
 import { readAccountWaitingMails, retryFreeAINow, switchFreeAI } from '../services/adminFreeAI';
+import { listCoreMembers } from '../services/coreList';
 import { adminListMessages, removeOwnerMessage, sendOwnerMessage } from '../services/ownerMessages';
 import { listReleaseInvites } from '../services/releaseInvites';
 import { resumeAccount, suspendAccount } from '../services/suspension';
@@ -100,6 +102,14 @@ adminRouter.post('/free-ai/switch', async (req, res, next) => {
 adminRouter.get('/invites', async (_req, res, next) => {
   try {
     res.json({ invites: await listReleaseInvites() });
+  } catch (error) {
+    next(error);
+  }
+});
+
+adminRouter.get('/core-list', async (_req, res, next) => {
+  try {
+    res.json({ members: await listCoreMembers() });
   } catch (error) {
     next(error);
   }

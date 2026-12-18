@@ -34,6 +34,10 @@ model User {
   /// When the first run was finished or skipped. Accounts made before it existed were marked done.
   onboardingDoneAt DateTime?
 
+  /// When the user joined the owner's core list (owner, 18 Dec 2026): early users whose requests
+  /// come first and whom the owner may write to by mail. Null: not on it, or left it.
+  coreMemberAt DateTime?
+
   agendaItems         AgendaItem[]
   applications        Application[]
   gmailConnection     GmailConnection?
