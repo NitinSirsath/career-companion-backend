@@ -303,3 +303,34 @@ describe('POST /api/auth/delete-account', () => {
     const email = `dana@${DOMAIN}`;
     const user = await fullAccount(email);
     expect((await remove(request.agent(app), email)).status).toBe(401);
+
+    const agent = await signedIn(email);
+    await prisma.user.update({
+      where: { id: user.id },
+      data: { suspendedAt: new Date(), suspendReason: 'Checking' },
+    });
+    const res = await remove(agent, email);
+
+    expect(res.status).toBe(403);
+    expect(res.body.error.code).toBe('ACCOUNT_SUSPENDED');
+    expect(await prisma.user.findUnique({ where: { id: user.id } })).not.toBeNull();
+  });
+
+  it('gives a test account back empty', async () => {
+    vi.stubEnv('TEST_ACCOUNTS', `${TEST_ACCOUNT}:${TEST_ACCOUNT_PASSWORD}`);
+    await ensureTestAccounts();
+    const first = await prisma.user.findUniqueOrThrow({ where: { email: TEST_ACCOUNT } });
+    await prisma.application.create({ data: { userId: first.id, companyName: 'Northwind' } });
+    const agent = request.agent(app);
+    const login = { email: TEST_ACCOUNT, password: TEST_ACCOUNT_PASSWORD };
+    expect((await agent.post('/api/auth/test-login').send(login)).status).toBe(200);
+
+    expect((await remove(agent, TEST_ACCOUNT)).status).toBe(200);
+
+    const again = await prisma.user.findUniqueOrThrow({ where: { email: TEST_ACCOUNT } });
+    expect(again.id).not.toBe(first.id);
+    expect(await rowsOf(again.id)).toEqual({});
+    expect((await agent.get('/api/auth/me')).status).toBe(401);
+    expect((await request(app).post('/api/auth/test-login').send(login)).status).toBe(200);
+  });
+});
