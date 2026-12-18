@@ -194,3 +194,112 @@ async function fullAccount(email: string) {
   await prisma.releaseInvite.create({ data: { email, source: 'FRIEND' } });
   return user;
 }
+
+async function cleanUp() {
+  await prisma.loginAttempt.deleteMany({ where: { email: { endsWith: `@${DOMAIN}` } } });
+  await prisma.releaseInvite.deleteMany({ where: { email: { endsWith: `@${DOMAIN}` } } });
+  await prisma.user.deleteMany({ where: { email: { endsWith: `@${DOMAIN}` } } });
+}
+
+beforeEach(async () => {
+  await cleanUp();
+  vi.mocked(revokeGmailAccess).mockClear();
+});
+afterEach(() => vi.unstubAllEnvs());
+afterAll(cleanUp);
+
+describe('POST /api/auth/delete-account', () => {
+  it('deletes the account and all its data, and leaves other accounts alone', async () => {
+    const email = `dana@${DOMAIN}`;
+    const user = await fullAccount(email);
+    const other = await fullAccount(`other@${DOMAIN}`);
+    const before = await rowsOf(user.id);
+    // The fixture really has a row in the main kinds of data.
+    for (const table of ['emails', 'applications', 'gmail_connections', 'external_submissions'])
+      expect(before[table]).toBe(1);
+    const otherBefore = await rowsOf(other.id);
+    const agent = await signedIn(email);
+
+    const res = await remove(agent, email);
+
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ deleted: true });
+    expect(await prisma.user.findUnique({ where: { id: user.id } })).toBeNull();
+    expect(await rowsOf(user.id)).toEqual({});
+    expect(await prisma.loginAttempt.count({ where: { email } })).toBe(0);
+    expect(await prisma.releaseInvite.count({ where: { email } })).toBe(0);
+    expect(await rowsOf(other.id)).toEqual(otherBefore);
+    expect(await prisma.releaseInvite.count({ where: { email: other.email } })).toBe(1);
+  });
+
+  it('asks Google to cancel the Gmail access', async () => {
+    const email = `dana@${DOMAIN}`;
+    const user = await fullAccount(email);
+    const connection = await prisma.gmailConnection.findUniqueOrThrow({
+      where: { userId: user.id },
+    });
+
+    expect((await remove(await signedIn(email), email)).status).toBe(200);
+
+    expect(revokeGmailAccess).toHaveBeenCalledExactlyOnceWith(connection.accessToken);
+  });
+
+  it('asks Google for nothing when Gmail is not connected', async () => {
+    const email = `dana@${DOMAIN}`;
+    const user = await fullAccount(email);
+    await prisma.gmailConnection.delete({ where: { userId: user.id } });
+
+    expect((await remove(await signedIn(email), email)).status).toBe(200);
+
+    expect(revokeGmailAccess).not.toHaveBeenCalled();
+  });
+
+  it('signs the account out on every device', async () => {
+    const email = `dana@${DOMAIN}`;
+    const user = await fullAccount(email);
+    const here = await signedIn(email);
+    const elsewhere = await signedIn(email);
+
+    const res = await remove(here, email);
+
+    expect(res.status).toBe(200);
+    expect(String(res.headers['set-cookie'])).toContain('cc_session=;');
+    expect((await here.get('/api/auth/me')).status).toBe(401);
+    expect((await elsewhere.get('/api/auth/me')).status).toBe(401);
+    expect(
+      await prisma.session.count({ where: { sess: { path: ['userId'], equals: user.id } } }),
+    ).toBe(0);
+  });
+
+  it('reads the typed email without minding letter case or spaces', async () => {
+    const email = `dana@${DOMAIN}`;
+    const user = await fullAccount(email);
+
+    const res = await remove(await signedIn(email), `  Dana@${DOMAIN.toUpperCase()} `);
+
+    expect(res.status).toBe(200);
+    expect(await prisma.user.findUnique({ where: { id: user.id } })).toBeNull();
+  });
+
+  it('deletes nothing when the typed email is not the account email', async () => {
+    const email = `dana@${DOMAIN}`;
+    const user = await fullAccount(email);
+    const other = await fullAccount(`other@${DOMAIN}`);
+    const before = await rowsOf(user.id);
+    const agent = await signedIn(email);
+
+    const res = await remove(agent, other.email);
+
+    expect(res.status).toBe(400);
+    expect(res.body.error.code).toBe('EMAIL_MISMATCH');
+    expect((await agent.post('/api/auth/delete-account').send({})).status).toBe(400);
+    expect(await rowsOf(user.id)).toEqual(before);
+    expect(await prisma.user.count({ where: { id: { in: [user.id, other.id] } } })).toBe(2);
+    expect((await agent.get('/api/auth/me')).status).toBe(200);
+    expect(revokeGmailAccess).not.toHaveBeenCalled();
+  });
+
+  it('needs a signed-in account that is not suspended', async () => {
+    const email = `dana@${DOMAIN}`;
+    const user = await fullAccount(email);
+    expect((await remove(request.agent(app), email)).status).toBe(401);
